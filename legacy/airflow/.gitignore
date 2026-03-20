@@ -1,0 +1,36 @@
+# Environment
+.env
+.env_qa
+.env_prod
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+.venv/
+venv/
+
+# Airflow
+logs/
+airflow.db
+airflow.cfg
+webserver_config.py
+
+# Docker
+postgres-data/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Data (don't commit actual data files)
+data/landing/*
+!data/landing/.gitkeep
