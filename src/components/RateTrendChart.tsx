@@ -19,9 +19,56 @@ import {
   AreaChart,
 } from 'recharts';
 
-// Mock data - will be replaced with real DB queries
-const generateMockData = () => {
-  const carriers = [
+// Carrier type definition
+interface Carrier {
+  id: number;
+  name: string;
+  color: string;
+}
+
+// Data point type
+interface DataPoint {
+  period: string;
+  year: number;
+  quarter: number;
+  [carrierName: string]: string | number;
+}
+
+// Tooltip payload type
+interface TooltipPayloadItem {
+  name: string;
+  value: number;
+  color: string;
+}
+
+// Custom Tooltip component - defined at module level
+function CustomTooltip({ active, payload, label }: {
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+  label?: string;
+}) {
+  if (!active || !payload) return null;
+  
+  return (
+    <div className="bg-white rounded-xl shadow-lg border border-[#e8e3dc] p-4">
+      <p className="font-medium text-[#2d2926] mb-2">{label}</p>
+      {payload.map((entry) => (
+        <div key={entry.name} className="flex items-center gap-2 text-sm">
+          <div 
+            className="w-3 h-3 rounded-full" 
+            style={{ backgroundColor: entry.color }}
+          />
+          <span className="text-[#2d2926]/60">{entry.name}:</span>
+          <span className="font-medium">+{entry.value.toFixed(1)}%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Mock data generator - will be replaced with real DB queries
+function generateMockData(): { data: DataPoint[]; carriers: Carrier[] } {
+  const carriers: Carrier[] = [
     { id: 1, name: 'Progressive Property', color: '#e67e5a' },
     { id: 2, name: 'Allied Trust', color: '#c4a77d' },
     { id: 3, name: 'LA Farm Bureau', color: '#3d6b59' },
@@ -29,16 +76,16 @@ const generateMockData = () => {
     { id: 5, name: 'State Farm', color: '#5a7d9a' },
   ];
 
-  const data = [];
-  let cumulatives: Record<number, number> = {};
-  carriers.forEach(c => cumulatives[c.id] = 100);
+  const data: DataPoint[] = [];
+  const cumulatives: Record<number, number> = {};
+  carriers.forEach(c => { cumulatives[c.id] = 100; });
 
   for (let year = 2020; year <= 2024; year++) {
     for (let quarter = 1; quarter <= 4; quarter++) {
       if (year === 2024 && quarter > 1) break;
       
-      const point: Record<string, string | number> = {
-        period: `${year} Q${quarter}`,
+      const point: DataPoint = {
+        period: `${String(year)} Q${String(quarter)}`,
         year,
         quarter,
       };
@@ -55,11 +102,12 @@ const generateMockData = () => {
   }
 
   return { data, carriers };
-};
+}
 
 const { data: mockData, carriers: mockCarriers } = generateMockData();
 
 type ChartType = 'line' | 'area';
+type TimeRange = 'all' | '2y' | '1y';
 
 interface RateTrendChartProps {
   title?: string;
@@ -74,7 +122,7 @@ export default function RateTrendChart({
   const [selectedCarriers, setSelectedCarriers] = useState<number[]>(
     mockCarriers.map(c => c.id)
   );
-  const [timeRange, setTimeRange] = useState<'all' | '2y' | '1y'>('all');
+  const [timeRange, setTimeRange] = useState<TimeRange>('all');
 
   const toggleCarrier = (id: number) => {
     setSelectedCarriers(prev => 
@@ -84,39 +132,26 @@ export default function RateTrendChart({
     );
   };
 
+  const handleTimeRangeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    setTimeRange(e.target.value as TimeRange);
+  };
+
+  const handleChartTypeChange = (type: ChartType) => {
+    setChartType(type);
+  };
+
   // Filter data based on time range
   const filteredData = mockData.filter(d => {
-    if (timeRange === 'all') return true;
-    if (timeRange === '2y') return (d.year as number) >= 2023;
-    if (timeRange === '1y') return (d.year as number) >= 2024;
-    return true;
+    switch (timeRange) {
+      case '2y': return d.year >= 2023;
+      case '1y': return d.year >= 2024;
+      default: return true;
+    }
   });
 
   const activeCarriers = mockCarriers.filter(c => selectedCarriers.includes(c.id));
 
-  const CustomTooltip = ({ active, payload, label }: {
-    active?: boolean;
-    payload?: Array<{ name: string; value: number; color: string }>;
-    label?: string;
-  }) => {
-    if (!active || !payload) return null;
-    
-    return (
-      <div className="bg-white rounded-xl shadow-lg border border-[#e8e3dc] p-4">
-        <p className="font-medium text-[#2d2926] mb-2">{label}</p>
-        {payload.map((entry, i) => (
-          <div key={i} className="flex items-center gap-2 text-sm">
-            <div 
-              className="w-3 h-3 rounded-full" 
-              style={{ backgroundColor: entry.color }}
-            />
-            <span className="text-[#2d2926]/60">{entry.name}:</span>
-            <span className="font-medium">+{entry.value.toFixed(1)}%</span>
-          </div>
-        ))}
-      </div>
-    );
-  };
+  const formatYAxisTick = (v: number): string => `+${String(v)}%`;
 
   return (
     <div className="bg-white rounded-3xl border border-[#e8e3dc] p-8">
@@ -132,7 +167,7 @@ export default function RateTrendChart({
           <div className="flex gap-2">
             <select
               value={timeRange}
-              onChange={(e) => setTimeRange(e.target.value as typeof timeRange)}
+              onChange={handleTimeRangeChange}
               className="px-4 py-2 rounded-lg border border-[#e8e3dc] text-sm bg-white text-[#2d2926]"
             >
               <option value="all">All Time</option>
@@ -142,7 +177,7 @@ export default function RateTrendChart({
             
             <div className="flex rounded-lg border border-[#e8e3dc] overflow-hidden">
               <button
-                onClick={() => setChartType('line')}
+                onClick={() => { handleChartTypeChange('line'); }}
                 className={`px-4 py-2 text-sm ${
                   chartType === 'line' 
                     ? 'bg-[#3d6b59] text-white' 
@@ -152,7 +187,7 @@ export default function RateTrendChart({
                 Line
               </button>
               <button
-                onClick={() => setChartType('area')}
+                onClick={() => { handleChartTypeChange('area'); }}
                 className={`px-4 py-2 text-sm ${
                   chartType === 'area' 
                     ? 'bg-[#3d6b59] text-white' 
@@ -172,7 +207,7 @@ export default function RateTrendChart({
           {mockCarriers.map(carrier => (
             <button
               key={carrier.id}
-              onClick={() => toggleCarrier(carrier.id)}
+              onClick={() => { toggleCarrier(carrier.id); }}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm transition-all ${
                 selectedCarriers.includes(carrier.id)
                   ? 'bg-[#f5f1eb] text-[#2d2926]'
@@ -207,7 +242,7 @@ export default function RateTrendChart({
                 stroke="#2d2926" 
                 strokeOpacity={0.3}
                 fontSize={12}
-                tickFormatter={(v) => `+${v}%`}
+                tickFormatter={formatYAxisTick}
               />
               <Tooltip content={<CustomTooltip />} />
               <Legend />
@@ -236,7 +271,7 @@ export default function RateTrendChart({
                 stroke="#2d2926" 
                 strokeOpacity={0.3}
                 fontSize={12}
-                tickFormatter={(v) => `+${v}%`}
+                tickFormatter={formatYAxisTick}
               />
               <Tooltip content={<CustomTooltip />} />
               <Legend />

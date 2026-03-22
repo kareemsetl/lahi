@@ -26,23 +26,45 @@ const mockCarriers = [
 type SortField = 'name' | 'cumulative' | 'filings' | 'lastFiling';
 type SortOrder = 'asc' | 'desc';
 
+// Sort icon component - defined at module level
+function SortIcon({ field, currentField, currentOrder }: { 
+  field: SortField; 
+  currentField: SortField;
+  currentOrder: SortOrder;
+}) {
+  let icon = '↕';
+  if (currentField === field) {
+    icon = currentOrder === 'desc' ? '↓' : '↑';
+  }
+  return <span className="ml-1 text-[#2d2926]/30">{icon}</span>;
+}
+
 export default function Carriers() {
   const [search, setSearch] = useState('');
   const [sortField, setSortField] = useState<SortField>('cumulative');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
 
+  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setSearch(e.target.value);
+  };
+
   const filteredCarriers = mockCarriers
     .filter(c => c.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => {
       let comparison = 0;
-      if (sortField === 'name') {
-        comparison = a.name.localeCompare(b.name);
-      } else if (sortField === 'cumulative') {
-        comparison = a.cumulative - b.cumulative;
-      } else if (sortField === 'filings') {
-        comparison = a.filings - b.filings;
-      } else if (sortField === 'lastFiling') {
-        comparison = a.lastFiling.localeCompare(b.lastFiling);
+      switch (sortField) {
+        case 'name':
+          comparison = a.name.localeCompare(b.name);
+          break;
+        case 'cumulative':
+          comparison = a.cumulative - b.cumulative;
+          break;
+        case 'filings':
+          comparison = a.filings - b.filings;
+          break;
+        case 'lastFiling':
+          comparison = a.lastFiling.localeCompare(b.lastFiling);
+          break;
       }
       return sortOrder === 'desc' ? -comparison : comparison;
     });
@@ -56,11 +78,9 @@ export default function Carriers() {
     }
   };
 
-  const SortIcon = ({ field }: { field: SortField }) => (
-    <span className="ml-1 text-[#2d2926]/30">
-      {sortField === field ? (sortOrder === 'desc' ? '↓' : '↑') : '↕'}
-    </span>
-  );
+  const handleSortClick = (field: SortField) => () => {
+    toggleSort(field);
+  };
 
   return (
     <div className="px-6 py-12">
@@ -81,7 +101,7 @@ export default function Carriers() {
               type="text"
               placeholder="Search carriers..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={handleSearchChange}
               className="w-full px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926] placeholder-[#2d2926]/40 focus:outline-none focus:border-[#3d6b59]"
             />
             <span className="absolute right-6 top-1/2 -translate-y-1/2 text-[#2d2926]/30">
@@ -130,34 +150,38 @@ export default function Carriers() {
               <tr>
                 <th className="text-left px-8 py-4">
                   <button 
-                    onClick={() => toggleSort('name')}
+                    onClick={handleSortClick('name')}
                     className="text-sm font-medium text-[#2d2926]/60 hover:text-[#2d2926]"
                   >
-                    Carrier Name<SortIcon field="name" />
+                    Carrier Name
+                    <SortIcon field="name" currentField={sortField} currentOrder={sortOrder} />
                   </button>
                 </th>
                 <th className="text-right px-8 py-4">
                   <button 
-                    onClick={() => toggleSort('cumulative')}
+                    onClick={handleSortClick('cumulative')}
                     className="text-sm font-medium text-[#2d2926]/60 hover:text-[#2d2926]"
                   >
-                    Cumulative Change<SortIcon field="cumulative" />
+                    Cumulative Change
+                    <SortIcon field="cumulative" currentField={sortField} currentOrder={sortOrder} />
                   </button>
                 </th>
                 <th className="text-right px-8 py-4">
                   <button 
-                    onClick={() => toggleSort('filings')}
+                    onClick={handleSortClick('filings')}
                     className="text-sm font-medium text-[#2d2926]/60 hover:text-[#2d2926]"
                   >
-                    Rate Filings<SortIcon field="filings" />
+                    Rate Filings
+                    <SortIcon field="filings" currentField={sortField} currentOrder={sortOrder} />
                   </button>
                 </th>
                 <th className="text-right px-8 py-4">
                   <button 
-                    onClick={() => toggleSort('lastFiling')}
+                    onClick={handleSortClick('lastFiling')}
                     className="text-sm font-medium text-[#2d2926]/60 hover:text-[#2d2926]"
                   >
-                    Last Filing<SortIcon field="lastFiling" />
+                    Last Filing
+                    <SortIcon field="lastFiling" currentField={sortField} currentOrder={sortOrder} />
                   </button>
                 </th>
                 <th className="w-20"></th>

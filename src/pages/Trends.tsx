@@ -31,7 +31,7 @@ export default function Trends() {
             ].map(product => (
               <button
                 key={product.id}
-                onClick={() => setSelectedProduct(product.id)}
+                onClick={() => { setSelectedProduct(product.id); }}
                 className={`px-6 py-3 text-sm font-medium transition-colors ${
                   selectedProduct === product.id
                     ? 'bg-[#3d6b59] text-white'

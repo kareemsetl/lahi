@@ -4,6 +4,10 @@
  * Designed for Drizzle ORM with PostgreSQL (local dev) / Aurora Postgres (QA/PROD)
  */
 
+/* eslint-disable @typescript-eslint/no-deprecated */
+// Note: pgTable third parameter deprecation is a future Drizzle change.
+// Current syntax works and will be updated when Drizzle releases the new API.
+
 import { pgTable, serial, text, varchar, decimal, date, timestamp, integer, boolean, index } from 'drizzle-orm/pg-core';
 
 // Insurance carriers (companies)
