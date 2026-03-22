@@ -43,6 +43,14 @@ export default function Layout({ children }: LayoutProps) {
               All Carriers
             </Link>
             <Link 
+              to="/compare" 
+              className={`text-sm transition-colors ${
+                isActive('/compare') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
+              }`}
+            >
+              Compare
+            </Link>
+            <Link 
               to="/trends" 
               className={`text-sm transition-colors ${
                 isActive('/trends') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'

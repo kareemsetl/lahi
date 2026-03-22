@@ -1,0 +1,460 @@
+/**
+ * Carrier Comparison Dashboard
+ * 
+ * Tier 1 Feature: Agent/Adjuster Tool ($99-199/mo)
+ * 
+ * Value proposition:
+ * - Side-by-side comparison of up to 5 carriers
+ * - "If your client is with X, here's how they compare to alternatives"
+ * - Sales tool for renewal shock conversations
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { 
+  getCarriers, 
+  compareCarriers, 
+  getMarketSummary,
+  formatPercent, 
+  formatDate, 
+  parsePercent,
+  type CarrierMetrics,
+  type ComparisonResult,
+  type MarketSummary
+} from '../api/client';
+
+// Carrier search/select component
+function CarrierSelector({ 
+  selectedIds, 
+  onSelect,
+}: { 
+  selectedIds: number[];
+  onSelect: (carrier: CarrierMetrics) => void;
+}) {
+  const [search, setSearch] = useState('');
+  const [results, setResults] = useState<CarrierMetrics[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+
+  useEffect(() => {
+    if (search.length < 2) {
+      setResults([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        const carriers = await getCarriers({ search, limit: 10 });
+        // Filter out already selected
+        setResults(carriers.filter(c => !selectedIds.includes(c.carrierId)));
+      } catch (err) {
+        console.error('Search failed:', err);
+      } finally {
+        setIsSearching(false);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [search, selectedIds]);
+
+  const handleSelect = (carrier: CarrierMetrics) => {
+    onSelect(carrier);
+    setSearch('');
+    setResults([]);
+  };
+
+  return (
+    <div className="relative">
+      <div className="flex flex-wrap gap-2 mb-4">
+        {selectedIds.length === 0 && (
+          <span className="text-[#2d2926]/40 text-sm">No carriers selected</span>
+        )}
+      </div>
+      
+      <div className="relative">
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={selectedIds.length >= 5 ? "Maximum 5 carriers" : "Search carriers to compare..."}
+          disabled={selectedIds.length >= 5}
+          className="w-full px-4 py-3 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926] placeholder-[#2d2926]/40 focus:outline-none focus:border-[#3d6b59] disabled:bg-[#f5f1eb] disabled:cursor-not-allowed"
+        />
+        {isSearching && (
+          <div className="absolute right-4 top-1/2 -translate-y-1/2">
+            <div className="w-5 h-5 border-2 border-[#3d6b59] border-t-transparent rounded-full animate-spin" />
+          </div>
+        )}
+      </div>
+
+      {/* Search results dropdown */}
+      {results.length > 0 && (
+        <div className="absolute z-10 w-full mt-2 bg-white rounded-xl border border-[#e8e3dc] shadow-lg overflow-hidden">
+          {results.map(carrier => (
+            <button
+              key={carrier.carrierId}
+              onClick={() => handleSelect(carrier)}
+              className="w-full px-4 py-3 text-left hover:bg-[#f5f1eb] transition-colors flex justify-between items-center"
+            >
+              <span className="font-medium">{carrier.companyName}</span>
+              <span className={`text-sm font-semibold ${
+                parsePercent(carrier.cumulativeSince2020Pct) > 80 ? 'text-[#e67e5a]' :
+                parsePercent(carrier.cumulativeSince2020Pct) > 50 ? 'text-[#c4a77d]' :
+                'text-[#3d6b59]'
+              }`}>
+                {formatPercent(carrier.cumulativeSince2020Pct)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Selected carrier chip
+function CarrierChip({ 
+  carrier, 
+  onRemove,
+  color
+}: { 
+  carrier: CarrierMetrics; 
+  onRemove: () => void;
+  color: string;
+}) {
+  return (
+    <div 
+      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm"
+      style={{ backgroundColor: `${color}20`, borderColor: color, borderWidth: 1 }}
+    >
+      <div className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
+      <span className="font-medium text-[#2d2926]">{carrier.companyName}</span>
+      <button 
+        onClick={onRemove}
+        className="ml-1 text-[#2d2926]/40 hover:text-[#2d2926]"
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+// Comparison card for a single carrier
+function ComparisonCard({ 
+  carrier, 
+  color,
+  marketAvg,
+  rank
+}: { 
+  carrier: CarrierMetrics;
+  color: string;
+  marketAvg: number | null;
+  rank?: number;
+}) {
+  const cumulative = parsePercent(carrier.cumulativeSince2020Pct);
+  const vsMarket = marketAvg ? cumulative - marketAvg : null;
+
+  return (
+    <div className="bg-white rounded-2xl border border-[#e8e3dc] overflow-hidden">
+      {/* Header */}
+      <div 
+        className="p-6 text-white"
+        style={{ backgroundColor: color }}
+      >
+        {rank && (
+          <div className="text-xs opacity-70 mb-1">#{rank} in your comparison</div>
+        )}
+        <h3 className="text-lg font-semibold leading-tight">{carrier.companyName}</h3>
+      </div>
+
+      {/* Main stat */}
+      <div className="p-6 border-b border-[#e8e3dc]">
+        <div className="text-4xl font-bold text-[#2d2926]">
+          {formatPercent(carrier.cumulativeSince2020Pct)}
+        </div>
+        <div className="text-sm text-[#2d2926]/50 mt-1">Cumulative since 2020</div>
+        
+        {vsMarket !== null && (
+          <div className={`inline-flex items-center gap-1 mt-3 px-2 py-1 rounded text-xs font-medium ${
+            vsMarket > 10 ? 'bg-red-100 text-red-700' :
+            vsMarket > 0 ? 'bg-amber-100 text-amber-700' :
+            'bg-green-100 text-green-700'
+          }`}>
+            {vsMarket > 0 ? '↑' : '↓'} {Math.abs(vsMarket).toFixed(1)}% vs market avg
+          </div>
+        )}
+      </div>
+
+      {/* Stats grid */}
+      <div className="grid grid-cols-2 divide-x divide-[#e8e3dc]">
+        <div className="p-4">
+          <div className="text-xl font-semibold text-[#2d2926]">
+            {formatPercent(carrier.cumulative12moPct)}
+          </div>
+          <div className="text-xs text-[#2d2926]/50">Last 12 months</div>
+        </div>
+        <div className="p-4">
+          <div className="text-xl font-semibold text-[#2d2926]">
+            {formatPercent(carrier.cumulative24moPct)}
+          </div>
+          <div className="text-xs text-[#2d2926]/50">Last 24 months</div>
+        </div>
+      </div>
+
+      {/* Filing activity */}
+      <div className="p-4 bg-[#f5f1eb] border-t border-[#e8e3dc]">
+        <div className="flex justify-between text-sm">
+          <span className="text-[#2d2926]/60">Total filings</span>
+          <span className="font-medium">{carrier.filingCountTotal || 0}</span>
+        </div>
+        <div className="flex justify-between text-sm mt-1">
+          <span className="text-[#2d2926]/60">Last filing</span>
+          <span className="font-medium">{formatDate(carrier.lastFilingDate)}</span>
+        </div>
+        <div className="flex justify-between text-sm mt-1">
+          <span className="text-[#2d2926]/60">Last change</span>
+          <span className={`font-medium ${
+            parsePercent(carrier.lastChangePct) > 0 ? 'text-[#e67e5a]' : 'text-[#3d6b59]'
+          }`}>
+            {formatPercent(carrier.lastChangePct)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Main comparison page
+export default function Compare() {
+  const [selectedCarriers, setSelectedCarriers] = useState<CarrierMetrics[]>([]);
+  const [comparison, setComparison] = useState<ComparisonResult | null>(null);
+  const [marketSummary, setMarketSummary] = useState<MarketSummary | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Color palette for carriers
+  const colors = ['#3d6b59', '#e67e5a', '#c4a77d', '#5a7d9a', '#8b7355'];
+
+  // Load market summary on mount
+  useEffect(() => {
+    getMarketSummary().then(setMarketSummary).catch(console.error);
+  }, []);
+
+  // Load comparison when carriers change
+  const loadComparison = useCallback(async () => {
+    if (selectedCarriers.length === 0) {
+      setComparison(null);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      const result = await compareCarriers(selectedCarriers.map(c => c.carrierId));
+      setComparison(result);
+    } catch (err) {
+      setError('Failed to load comparison data');
+      console.error(err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedCarriers]);
+
+  useEffect(() => {
+    loadComparison();
+  }, [loadComparison]);
+
+  const handleSelectCarrier = (carrier: CarrierMetrics) => {
+    if (selectedCarriers.length >= 5) return;
+    setSelectedCarriers(prev => [...prev, carrier]);
+  };
+
+  const handleRemoveCarrier = (carrierId: number) => {
+    setSelectedCarriers(prev => prev.filter(c => c.carrierId !== carrierId));
+  };
+
+  // Sort carriers by cumulative rate for ranking
+  const sortedCarriers = comparison?.carriers
+    ? [...comparison.carriers].sort((a, b) => 
+        parsePercent(b.cumulativeSince2020Pct) - parsePercent(a.cumulativeSince2020Pct)
+      )
+    : [];
+
+  const marketAvg = marketSummary?.avgChange12moPct 
+    ? parsePercent(marketSummary.avgChange12moPct) 
+    : null;
+
+  return (
+    <div className="px-6 py-12">
+      <div className="max-w-7xl mx-auto">
+        {/* Header */}
+        <div className="mb-8">
+          <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#3d6b59]/10 rounded-full text-sm text-[#3d6b59] mb-4">
+            <span className="w-2 h-2 rounded-full bg-[#3d6b59]" />
+            Agent Tool
+          </div>
+          <h1 className="text-4xl font-semibold mb-3">Carrier Comparison</h1>
+          <p className="text-[#2d2926]/60 text-lg max-w-2xl">
+            Compare up to 5 carriers side-by-side. See cumulative rate impacts, 
+            filing history, and how they stack up against the market.
+          </p>
+        </div>
+
+        {/* Market context banner */}
+        {marketSummary && (
+          <div className="bg-[#f5f1eb] rounded-2xl p-6 mb-8">
+            <div className="flex items-center justify-between flex-wrap gap-4">
+              <div>
+                <div className="text-sm text-[#2d2926]/60 mb-1">Louisiana Market Snapshot</div>
+                <div className="text-lg font-semibold">
+                  {marketSummary.activeCarriers12mo} active carriers · {marketSummary.filings12mo} filings in last 12mo
+                </div>
+              </div>
+              <div className="flex gap-8">
+                <div>
+                  <div className="text-2xl font-bold text-[#e67e5a]">
+                    {formatPercent(marketSummary.avgChange12moPct)}
+                  </div>
+                  <div className="text-xs text-[#2d2926]/50">Avg change (12mo)</div>
+                </div>
+                <div>
+                  <div className="text-2xl font-bold text-[#3d6b59]">{marketSummary.increases12mo}</div>
+                  <div className="text-xs text-[#2d2926]/50">Rate increases</div>
+                </div>
+                <div>
+                  <div className="text-2xl font-bold text-[#c4a77d]">{marketSummary.decreases12mo}</div>
+                  <div className="text-xs text-[#2d2926]/50">Rate decreases</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Carrier selector */}
+        <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6 mb-8">
+          <h2 className="text-lg font-semibold mb-4">Select Carriers to Compare</h2>
+          
+          {/* Selected carriers */}
+          {selectedCarriers.length > 0 && (
+            <div className="flex flex-wrap gap-2 mb-4">
+              {selectedCarriers.map((carrier, i) => (
+                <CarrierChip
+                  key={carrier.carrierId}
+                  carrier={carrier}
+                  color={colors[i]}
+                  onRemove={() => handleRemoveCarrier(carrier.carrierId)}
+                />
+              ))}
+            </div>
+          )}
+          
+          <CarrierSelector
+            selectedIds={selectedCarriers.map(c => c.carrierId)}
+            onSelect={handleSelectCarrier}
+          />
+          
+          <p className="text-sm text-[#2d2926]/40 mt-3">
+            💡 Tip: Compare your client's current carrier against alternatives to show options
+          </p>
+        </div>
+
+        {/* Loading state */}
+        {isLoading && (
+          <div className="text-center py-12">
+            <div className="w-8 h-8 border-2 border-[#3d6b59] border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-[#2d2926]/60 mt-4">Loading comparison...</p>
+          </div>
+        )}
+
+        {/* Error state */}
+        {error && (
+          <div className="bg-red-50 text-red-700 rounded-xl p-4 mb-8">
+            {error}
+          </div>
+        )}
+
+        {/* Comparison results */}
+        {!isLoading && comparison && sortedCarriers.length > 0 && (
+          <>
+            {/* Summary insight */}
+            <div className="bg-white rounded-2xl border-2 border-[#3d6b59] p-6 mb-8">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-full bg-[#3d6b59] flex items-center justify-center text-white text-xl">
+                  📊
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold mb-2">Comparison Insight</h3>
+                  <p className="text-[#2d2926]/70">
+                    Among your selected carriers, <strong>{sortedCarriers[0].companyName}</strong> has 
+                    the highest cumulative rate increase at <strong>{formatPercent(sortedCarriers[0].cumulativeSince2020Pct)}</strong> since 2020.
+                    {sortedCarriers.length > 1 && (
+                      <> The lowest is <strong>{sortedCarriers[sortedCarriers.length - 1].companyName}</strong> at{' '}
+                      <strong>{formatPercent(sortedCarriers[sortedCarriers.length - 1].cumulativeSince2020Pct)}</strong>.</>
+                    )}
+                    {sortedCarriers.length > 1 && (
+                      <> That's a <strong>{(
+                        parsePercent(sortedCarriers[0].cumulativeSince2020Pct) - 
+                        parsePercent(sortedCarriers[sortedCarriers.length - 1].cumulativeSince2020Pct)
+                      ).toFixed(1)} percentage point</strong> difference in cumulative impact.</>
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Comparison cards */}
+            <div className={`grid gap-6 ${
+              sortedCarriers.length === 1 ? 'grid-cols-1 max-w-md' :
+              sortedCarriers.length === 2 ? 'grid-cols-2' :
+              sortedCarriers.length === 3 ? 'grid-cols-3' :
+              sortedCarriers.length === 4 ? 'grid-cols-2 lg:grid-cols-4' :
+              'grid-cols-2 lg:grid-cols-5'
+            }`}>
+              {sortedCarriers.map((carrier, i) => (
+                <ComparisonCard
+                  key={carrier.carrierId}
+                  carrier={carrier}
+                  color={colors[selectedCarriers.findIndex(c => c.carrierId === carrier.carrierId)]}
+                  marketAvg={marketAvg}
+                  rank={i + 1}
+                />
+              ))}
+            </div>
+
+            {/* Export/share section (premium feature hint) */}
+            <div className="mt-8 p-6 bg-[#f5f1eb] rounded-2xl">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-semibold">Share this comparison</h3>
+                  <p className="text-sm text-[#2d2926]/60 mt-1">
+                    Generate a PDF report or shareable link for your client
+                  </p>
+                </div>
+                <div className="flex gap-3">
+                  <button className="px-4 py-2 bg-white border border-[#e8e3dc] rounded-lg text-sm font-medium hover:bg-[#faf8f5] transition-colors">
+                    📄 Export PDF
+                  </button>
+                  <button className="px-4 py-2 bg-[#3d6b59] text-white rounded-lg text-sm font-medium hover:bg-[#2d5445] transition-colors">
+                    🔗 Share Link
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Empty state */}
+        {!isLoading && selectedCarriers.length === 0 && (
+          <div className="text-center py-16 bg-white rounded-2xl border border-[#e8e3dc]">
+            <div className="text-6xl mb-4">📊</div>
+            <h3 className="text-xl font-semibold mb-2">Start Comparing</h3>
+            <p className="text-[#2d2926]/60 max-w-md mx-auto">
+              Search for carriers above to see a side-by-side comparison of their 
+              cumulative rate impacts, filing history, and market position.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
