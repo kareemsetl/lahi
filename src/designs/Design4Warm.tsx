@@ -17,9 +17,7 @@ export default function Design4Warm() {
       <nav className="fixed top-14 left-0 right-0 z-40 bg-[#faf8f5]/90 backdrop-blur-sm border-b border-[#e8e3dc]">
         <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
           <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#c4a77d] to-[#8b7355] flex items-center justify-center text-white text-sm font-bold">
-              LA
-            </div>
+            <img src="/logo.png" alt="LAHI" className="w-10 h-10" />
             <span className="text-xl font-semibold">LAHI</span>
           </div>
           <div className="flex items-center gap-8">
@@ -215,9 +213,7 @@ export default function Design4Warm() {
       <footer className="border-t border-[#e8e3dc] py-12 px-6">
         <div className="max-w-6xl mx-auto flex justify-between items-center">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#c4a77d] to-[#8b7355] flex items-center justify-center text-white text-xs font-bold">
-              LA
-            </div>
+            <img src="/logo.png" alt="LAHI" className="w-8 h-8" />
             <span className="font-semibold">LAHI</span>
           </div>
           <div className="flex gap-8 text-sm text-[#2d2926]/50">

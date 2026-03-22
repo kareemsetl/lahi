@@ -19,9 +19,7 @@ export default function Layout({ children }: LayoutProps) {
       <nav className="fixed top-0 left-0 right-0 z-40 bg-[#faf8f5]/90 backdrop-blur-sm border-b border-[#e8e3dc]">
         <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
           <Link to="/" className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#c4a77d] to-[#8b7355] flex items-center justify-center text-white text-sm font-bold">
-              LA
-            </div>
+            <img src="/logo.png" alt="LAHI" className="w-10 h-10" />
             <span className="text-xl font-semibold">LAHI</span>
           </Link>
           
@@ -78,12 +76,10 @@ export default function Layout({ children }: LayoutProps) {
       {/* Footer */}
       <footer className="border-t border-[#e8e3dc] py-12 px-6 mt-24">
         <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#c4a77d] to-[#8b7355] flex items-center justify-center text-white text-xs font-bold">
-              LA
-            </div>
+          <Link to="/" className="flex items-center gap-2">
+            <img src="/logo.png" alt="LAHI" className="w-8 h-8" />
             <span className="font-semibold">LAHI</span>
-          </div>
+          </Link>
           <div className="flex gap-8 text-sm text-[#2d2926]/50">
             <Link to="/about" className="hover:text-[#2d2926]">About</Link>
             <a href="#" className="hover:text-[#2d2926]">Methodology</a>
