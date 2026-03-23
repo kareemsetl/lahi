@@ -52,3 +52,21 @@ CREATE TABLE IF NOT EXISTS silver.ingestion_log (
     started_at TIMESTAMP,
     completed_at TIMESTAMP DEFAULT NOW()
 );
+
+-- Filing classifications (rule-based classifier output)
+CREATE TABLE IF NOT EXISTS silver.filing_classifications (
+    id SERIAL PRIMARY KEY,
+    filing_id INTEGER NOT NULL REFERENCES silver.stg_filings(id),
+    classification_type TEXT NOT NULL,
+    confidence_score NUMERIC(4,3) DEFAULT 0.800,
+    classifier_version TEXT DEFAULT 'rule-based-v1',
+    manually_reviewed BOOLEAN DEFAULT FALSE,
+    reviewed_by TEXT,
+    reviewed_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(filing_id, classification_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_filing_classifications_filing ON silver.filing_classifications(filing_id);
+CREATE INDEX IF NOT EXISTS idx_filing_classifications_type ON silver.filing_classifications(classification_type);
