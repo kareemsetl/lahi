@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { useMarketSummary, useTopCarriers } from '../api/hooks';
 import { formatPercent } from '../api/client';
 import RateTrendChart from '../components/RateTrendChart';
+import LouisianaMapMini from '../components/LouisianaMapMini';
 
 export default function Dashboard() {
   const { data: marketSummary, isLoading: loadingMarket } = useMarketSummary();
@@ -22,10 +23,16 @@ export default function Dashboard() {
   return (
     <>
       {/* Hero */}
-      <section className="pt-20 pb-24 px-6">
-        <div className="max-w-6xl mx-auto">
-          <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 px-4 py-2 bg-[#3d6b59]/10 rounded-full text-sm text-[#3d6b59] mb-8">
+      <section className="pt-20 pb-24 px-6 relative overflow-hidden">
+        {/* Background Map - Recessed */}
+        <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-[10%] lg:translate-x-0 z-0 pointer-events-auto">
+          <LouisianaMapMini />
+        </div>
+
+        {/* Content - Foreground */}
+        <div className="max-w-6xl mx-auto relative z-10">
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 px-4 py-2 bg-[#3d6b59]/10 rounded-full text-sm text-[#3d6b59] mb-8 backdrop-blur-sm">
               <span className="w-2 h-2 rounded-full bg-[#3d6b59]" />
               Helping Louisiana homeowners understand their rates
             </div>
@@ -35,7 +42,7 @@ export default function Dashboard() {
               <span className="text-[#c4a77d]"> that makes sense</span>
             </h1>
             
-            <p className="text-xl text-[#2d2926]/60 leading-relaxed mb-10 max-w-2xl">
+            <p className="text-xl text-[#2d2926]/60 leading-relaxed mb-10 max-w-xl">
               We track every rate filing in Louisiana so you don't have to. 
               See the real cumulative impact on your premiums — explained simply.
             </p>
@@ -49,7 +56,7 @@ export default function Dashboard() {
               </Link>
               <Link 
                 to="/about"
-                className="px-8 py-4 border-2 border-[#e8e3dc] rounded-full font-medium hover:border-[#c4a77d] transition-colors"
+                className="px-8 py-4 border-2 border-[#e8e3dc] rounded-full font-medium hover:border-[#c4a77d] transition-colors bg-[#faf8f5]/80 backdrop-blur-sm"
               >
                 How we calculate
               </Link>
