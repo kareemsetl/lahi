@@ -3,7 +3,7 @@
  * All 64 parishes from US Census Bureau TIGER/Line data
  */
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { PARISHES, VIEWBOX } from '../data/louisianaParishes';
 
 interface LouisianaMapMiniProps {
@@ -22,6 +22,18 @@ export default function LouisianaMapMini({
   className = ''
 }: LouisianaMapMiniProps) {
   const [hovered, setHovered] = useState<string | null>(null);
+  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      setMousePos({
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top
+      });
+    }
+  };
 
   const handleClick = (id: string, name: string) => {
     if (onParishClick) {
@@ -30,7 +42,11 @@ export default function LouisianaMapMini({
   };
 
   return (
-    <div className={`relative select-none ${className}`}>
+    <div 
+      ref={containerRef}
+      className={`relative select-none ${className}`}
+      onMouseMove={handleMouseMove}
+    >
       <svg
         viewBox={VIEWBOX}
         width={width}
@@ -75,11 +91,16 @@ export default function LouisianaMapMini({
         })}
       </svg>
 
-      {/* Hover label */}
+      {/* Hover label - follows cursor */}
       {hovered && (
         <div 
-          className="absolute bottom-2 left-1/2 -translate-x-1/2 text-xs font-medium text-[#3d6b59] bg-white/90 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-sm border border-[#e8e3dc]"
-          style={{ pointerEvents: 'none' }}
+          className="absolute text-xs font-medium text-[#3d6b59] bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-md border border-[#e8e3dc] whitespace-nowrap"
+          style={{ 
+            pointerEvents: 'none',
+            left: mousePos.x + 12,
+            top: mousePos.y - 12,
+            transform: 'translateY(-100%)'
+          }}
         >
           {PARISHES.find(p => p.id === hovered)?.name} Parish
         </div>
