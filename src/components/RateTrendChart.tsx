@@ -16,7 +16,7 @@ import {
   AreaChart,
 } from 'recharts';
 
-type TimeRange = 'all' | '2y' | '1y';
+type TimeRange = 'all' | '10y' | '5y' | 'since2020' | '2y' | '1y';
 
 interface RateTrendChartProps {
   title?: string;
@@ -27,7 +27,7 @@ export default function RateTrendChart({
   title = 'Filing Volume & Average Rate Impact',
   showControls = true 
 }: RateTrendChartProps) {
-  const [timeRange, setTimeRange] = useState<TimeRange>('all');
+  const [timeRange, setTimeRange] = useState<TimeRange>('since2020');
   
   const { data: monthlyTrends, isLoading: loadingTrends } = useMonthlyTrends();
   const { data: topCarriers, isLoading: loadingCarriers } = useTopCarriers(5);
@@ -39,12 +39,26 @@ export default function RateTrendChart({
     // Filter by time range
     let filtered = monthlyTrends;
     const now = new Date();
-    if (timeRange === '2y') {
-      const twoYearsAgo = new Date(now.getFullYear() - 2, now.getMonth(), 1);
-      filtered = monthlyTrends.filter(m => new Date(m.month) >= twoYearsAgo);
-    } else if (timeRange === '1y') {
-      const oneYearAgo = new Date(now.getFullYear() - 1, now.getMonth(), 1);
-      filtered = monthlyTrends.filter(m => new Date(m.month) >= oneYearAgo);
+    
+    const cutoffDate = (() => {
+      switch (timeRange) {
+        case '1y':
+          return new Date(now.getFullYear() - 1, now.getMonth(), 1);
+        case '2y':
+          return new Date(now.getFullYear() - 2, now.getMonth(), 1);
+        case 'since2020':
+          return new Date(2020, 0, 1);
+        case '5y':
+          return new Date(now.getFullYear() - 5, now.getMonth(), 1);
+        case '10y':
+          return new Date(now.getFullYear() - 10, now.getMonth(), 1);
+        default:
+          return null;
+      }
+    })();
+    
+    if (cutoffDate) {
+      filtered = monthlyTrends.filter(m => new Date(m.month) >= cutoffDate);
     }
     
     // Calculate cumulative filing activity and average change
@@ -126,9 +140,12 @@ export default function RateTrendChart({
               onChange={(e) => setTimeRange(e.target.value as TimeRange)}
               className="px-4 py-2 rounded-lg border border-[#e8e3dc] text-sm bg-white text-[#2d2926]"
             >
-              <option value="all">All Time</option>
-              <option value="2y">Last 2 Years</option>
               <option value="1y">Last Year</option>
+              <option value="2y">Last 2 Years</option>
+              <option value="since2020">Since 2020</option>
+              <option value="5y">Last 5 Years</option>
+              <option value="10y">Last 10 Years</option>
+              <option value="all">All Time (2001+)</option>
             </select>
           </div>
         )}
