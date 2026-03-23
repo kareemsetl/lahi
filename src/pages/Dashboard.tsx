@@ -24,14 +24,13 @@ export default function Dashboard() {
     <>
       {/* Hero */}
       <section className="pt-20 pb-24 px-6 relative overflow-hidden">
-        {/* Background Map - Recessed */}
-        <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-[10%] lg:translate-x-0 z-0 pointer-events-auto">
-          <LouisianaMapMini />
-        </div>
-
         {/* Content - Foreground */}
-        <div className="max-w-6xl mx-auto relative z-10">
-          <div className="max-w-2xl">
+        <div className="max-w-6xl mx-auto relative z-10 pointer-events-none">
+          {/* Background Map - Recessed but interactive */}
+          <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-[10%] lg:translate-x-0 pointer-events-auto">
+            <LouisianaMapMini />
+          </div>
+          <div className="max-w-2xl pointer-events-auto">
             <div className="inline-flex items-center gap-2 px-4 py-2 bg-[#3d6b59]/10 rounded-full text-sm text-[#3d6b59] mb-8 backdrop-blur-sm">
               <span className="w-2 h-2 rounded-full bg-[#3d6b59]" />
               Helping Louisiana homeowners understand their rates
