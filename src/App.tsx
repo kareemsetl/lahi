@@ -11,6 +11,7 @@ import Classifications from './pages/Classifications';
 import Parishes from './pages/Parishes';
 import Compare from './pages/Compare';
 import About from './pages/About';
+import MapDev from './pages/MapDev';
 
 function App() {
   return (
@@ -27,6 +28,7 @@ function App() {
             <Route path="/parishes" element={<Parishes />} />
             <Route path="/compare" element={<Compare />} />
             <Route path="/about" element={<About />} />
+            <Route path="/map-dev" element={<MapDev />} />
           </Routes>
         </Layout>
       </BrowserRouter>
