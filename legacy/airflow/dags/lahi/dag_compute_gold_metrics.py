@@ -63,7 +63,7 @@ def compute_carrier_product_cumulative(**context):
               AND product_line = %s
               AND final_change_pct IS NOT NULL
               AND date_received >= '2020-01-01'
-              AND filing_status = 'Approved'
+              AND (filing_status LIKE 'Approved%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
         """, (carrier_id, product_line))
         cum_2020 = cursor.fetchone()[0] or 0
         
@@ -76,7 +76,7 @@ def compute_carrier_product_cumulative(**context):
               AND product_line = %s
               AND final_change_pct IS NOT NULL
               AND date_received >= NOW() - INTERVAL '12 months'
-              AND filing_status = 'Approved'
+              AND (filing_status LIKE 'Approved%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
         """, (carrier_id, product_line))
         cum_12mo = cursor.fetchone()[0] or 0
         
@@ -89,7 +89,7 @@ def compute_carrier_product_cumulative(**context):
               AND product_line = %s
               AND final_change_pct IS NOT NULL
               AND date_received >= NOW() - INTERVAL '24 months'
-              AND filing_status = 'Approved'
+              AND (filing_status LIKE 'Approved%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
         """, (carrier_id, product_line))
         cum_24mo = cursor.fetchone()[0] or 0
         
