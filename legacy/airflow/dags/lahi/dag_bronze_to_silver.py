@@ -1,231 +1,325 @@
 """
-LAHI Bronze to Silver DAG
+dag_bronze_to_silver.py
 
-Reads CSV files from landing zone, parses and normalizes data,
-and loads into silver layer tables in PostgreSQL.
-
-This same code works locally (filesystem) and in QA/PROD (S3 + Aurora).
+Transforms raw CSV data from landing zone into silver layer tables.
+- Upserts carriers
+- Upserts filings
+- Updates rate impacts summary
 """
 
-import csv
-import hashlib
-import os
-from datetime import datetime
-from pathlib import Path
-from typing import Any
-
+from datetime import datetime, timedelta
 from airflow import DAG
-from airflow.decorators import task
-from airflow.providers.postgres.hooks.postgres import PostgresHook
+from airflow.operators.python import PythonOperator
 from airflow.providers.postgres.operators.postgres import PostgresOperator
+from airflow.providers.postgres.hooks.postgres import PostgresHook
+import os
+import glob
 
 
-def parse_date(date_str: str) -> str | None:
-    """Parse date string in M/D/YY format to YYYY-MM-DD."""
-    if not date_str or date_str.strip() == '':
-        return None
-    try:
-        dt = datetime.strptime(date_str.strip(), '%m/%d/%y')
-        return dt.strftime('%Y-%m-%d')
-    except ValueError:
-        return None
+default_args = {
+    "owner": "lahi",
+    "depends_on_past": False,
+    "email_on_failure": False,
+    "email_on_retry": False,
+    "retries": 1,
+    "retry_delay": timedelta(minutes=2),
+}
 
 
-def parse_decimal(value: str) -> float | None:
-    """Parse decimal value, handling empty strings."""
-    if not value or value.strip() == '' or value.strip() == 'N/A':
-        return None
-    try:
-        return float(value.replace(',', '').replace('$', ''))
-    except ValueError:
-        return None
-
-
-def parse_int(value: str) -> int | None:
-    """Parse integer value, handling empty strings."""
-    if not value or value.strip() == '' or value.strip() == 'N/A':
-        return None
-    try:
-        return int(value.replace(',', ''))
-    except ValueError:
-        return None
-
-
-@task
-def detect_landing_files() -> list[str]:
-    """Find CSV files in the landing zone."""
-    storage_type = os.environ.get('STORAGE_TYPE', 'local')
+def find_unprocessed_files(**context):
+    """Find CSV files that haven't been loaded to silver yet.
     
-    if storage_type == 'local':
-        storage_path = os.environ.get('STORAGE_PATH', '/opt/airflow/data/landing')
-        landing_path = Path(storage_path)
-        files = list(landing_path.glob('*.csv'))
-        return [str(f) for f in files]
-    else:
-        # S3 implementation for QA/PROD
-        from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-        hook = S3Hook(aws_conn_id='aws_default')
-        bucket = os.environ['S3_BUCKET']
-        prefix = os.environ.get('S3_PREFIX', 'landing/')
-        keys = hook.list_keys(bucket, prefix=prefix) or []
-        return [k for k in keys if k.endswith('.csv')]
-
-
-@task
-def parse_and_load_filings(file_path: str) -> dict[str, Any]:
+    Prioritizes delta files over full files for incremental processing.
     """
-    Parse CSV file and load into silver tables.
-    Returns metadata about the load.
-    """
-    storage_type = os.environ.get('STORAGE_TYPE', 'local')
+    import pandas as pd
     
-    # Read the CSV file
-    if storage_type == 'local':
-        with open(file_path, 'r', encoding='utf-8') as f:
-            content = f.read()
-    else:
-        from airflow.providers.amazon.aws.hooks.s3 import S3Hook
-        hook = S3Hook(aws_conn_id='aws_default')
-        bucket = os.environ['S3_BUCKET']
-        content = hook.read_key(file_path, bucket)
+    landing_path = os.environ.get("STORAGE_PATH", "/opt/airflow/data/landing")
     
-    # Compute source hash
-    source_hash = hashlib.md5(content.encode()).hexdigest()
+    # Find delta files first (incremental), then fallback to regular CSVs
+    delta_pattern = os.path.join(landing_path, "ldi_homeowners_*_delta.csv")
+    delta_files = glob.glob(delta_pattern)
     
-    # Parse CSV
-    reader = csv.DictReader(content.splitlines())
-    rows = list(reader)
+    regular_pattern = os.path.join(landing_path, "ldi_homeowners_*.csv")
+    all_csv_files = glob.glob(regular_pattern)
     
-    if not rows:
-        return {'status': 'empty', 'rows': 0, 'file': file_path}
+    # Exclude _full files (raw backups) - only want delta or regular CSVs
+    csv_files = [f for f in all_csv_files if '_full.' not in f]
     
-    # Get Postgres connection
-    pg_hook = PostgresHook(postgres_conn_id='lahi_postgres')
-    conn = pg_hook.get_conn()
+    # Prioritize delta files
+    if delta_files:
+        print(f"Found {len(delta_files)} delta files - using incremental mode")
+        csv_files = delta_files
+    
+    if not csv_files:
+        print("No CSV files found")
+        return []
+    
+    # Check which files have been processed
+    hook = PostgresHook(postgres_conn_id="lahi_postgres")
+    
+    try:
+        processed = hook.get_records("SELECT DISTINCT source_file FROM silver.ingestion_log")
+        processed_files = {r[0] for r in processed} if processed else set()
+    except Exception as e:
+        print(f"Could not check ingestion log (table may not exist): {e}")
+        processed_files = set()
+    
+    # Filter to unprocessed
+    unprocessed = [f for f in csv_files if os.path.basename(f) not in processed_files]
+    
+    print(f"Found {len(csv_files)} CSV files, {len(unprocessed)} unprocessed")
+    
+    if unprocessed:
+        context["ti"].xcom_push(key="files_to_process", value=unprocessed)
+    
+    return unprocessed
+
+
+def extract_product_line(description):
+    """Extract product line from filing description."""
+    if not description:
+        return 'Other'
+    desc = description.lower()
+    if 'mobile' in desc and 'home' in desc:
+        return 'Mobile Homeowners'
+    if 'dwelling' in desc:
+        return 'Dwelling'
+    if 'condo' in desc:
+        return 'Condo'
+    if 'tenant' in desc or 'renter' in desc:
+        return 'Renters'
+    if 'home choice' in desc:
+        return 'Home Choice'
+    if 'homeowner' in desc:
+        return 'Homeowners'
+    return 'Other'
+
+
+def load_to_silver(**context):
+    """Load CSV data into silver tables."""
+    import pandas as pd
+    
+    files = context["ti"].xcom_pull(task_ids="find_unprocessed_files", key="files_to_process")
+    
+    if not files:
+        print("No files to process")
+        return 0
+    
+    hook = PostgresHook(postgres_conn_id="lahi_postgres")
+    conn = hook.get_conn()
     cursor = conn.cursor()
     
-    # Track unique carriers and insert/update them
-    carriers = set()
-    for row in rows:
-        company_name = row.get('company_name', '').strip()
-        if company_name:
-            carriers.add(company_name)
+    total_inserted = 0
     
-    # Upsert carriers
-    for carrier_name in carriers:
-        cursor.execute("""
-            INSERT INTO silver.stg_carriers (name, last_seen_at)
-            VALUES (%s, CURRENT_TIMESTAMP)
-            ON CONFLICT (name) DO UPDATE SET
-                last_seen_at = CURRENT_TIMESTAMP,
-                updated_at = CURRENT_TIMESTAMP
-        """, (carrier_name,))
-    
-    # Load filings
-    filings_loaded = 0
-    for row in rows:
-        company_name = row.get('company_name', '').strip()
-        if not company_name:
-            continue
+    for filepath in files:
+        filename = os.path.basename(filepath)
+        print(f"Processing {filename}...")
         
-        # Get carrier_id
-        cursor.execute(
-            "SELECT carrier_id FROM silver.stg_carriers WHERE name = %s",
-            (company_name,)
+        # Read CSV
+        df = pd.read_csv(filepath)
+        print(f"  Rows in file: {len(df)}")
+        
+        # Clean data
+        df['date_received'] = pd.to_datetime(df['date_received'], errors='coerce')
+        df['requested_pct'] = pd.to_numeric(df['requested_pct'], errors='coerce')
+        df['final_pct'] = pd.to_numeric(df['final_pct'], errors='coerce')
+        df['requested_dollars'] = pd.to_numeric(df['requested_dollars'], errors='coerce')
+        df['final_dollars'] = pd.to_numeric(df['final_dollars'], errors='coerce')
+        df['policyholders'] = pd.to_numeric(df['policyholders'], errors='coerce')
+        
+        # Parse effective dates
+        def parse_date(val):
+            if pd.isna(val) or val == '':
+                return None
+            try:
+                return pd.to_datetime(val, format='%m/%d/%y').date()
+            except:
+                try:
+                    return pd.to_datetime(val).date()
+                except:
+                    return None
+        
+        df['effective_date_new'] = df['effective_date_new'].apply(parse_date)
+        df['effective_date_renewal'] = df['effective_date_renewal'].apply(parse_date)
+        
+        rows_inserted = 0
+        
+        # Insert/update carriers
+        unique_companies = df['company_name'].dropna().unique()
+        for company in unique_companies:
+            cursor.execute("""
+                INSERT INTO silver.stg_carriers (company_name, first_seen_date, last_seen_date)
+                VALUES (%s, CURRENT_DATE, CURRENT_DATE)
+                ON CONFLICT (company_name) DO UPDATE SET
+                    last_seen_date = CURRENT_DATE,
+                    updated_at = NOW()
+            """, (company,))
+        
+        conn.commit()
+        print(f"  Upserted {len(unique_companies)} carriers")
+        
+        # Get carrier IDs
+        cursor.execute("SELECT carrier_id, company_name FROM silver.stg_carriers")
+        carrier_map = {row[1]: row[0] for row in cursor.fetchall()}
+        
+        # Insert filings
+        for _, row in df.iterrows():
+            if pd.isna(row['company_name']):
+                continue
+            
+            carrier_id = carrier_map.get(row['company_name'])
+            
+            try:
+                description = row['description'] if pd.notna(row.get('description')) else None
+                product_line = extract_product_line(description)
+                
+                cursor.execute("""
+                    INSERT INTO silver.stg_filings (
+                        carrier_id, company_name, date_received, description,
+                        requested_pct, final_pct, requested_dollars, final_dollars,
+                        policyholders, effective_date_new, effective_date_renewal,
+                        filing_status, source_file, product_line
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (company_name, date_received, description) DO UPDATE SET
+                        requested_pct = EXCLUDED.requested_pct,
+                        final_pct = EXCLUDED.final_pct,
+                        requested_dollars = EXCLUDED.requested_dollars,
+                        final_dollars = EXCLUDED.final_dollars,
+                        policyholders = EXCLUDED.policyholders,
+                        filing_status = EXCLUDED.filing_status,
+                        product_line = EXCLUDED.product_line,
+                        ingested_at = NOW()
+                """, (
+                    carrier_id,
+                    row['company_name'],
+                    row['date_received'] if pd.notna(row['date_received']) else None,
+                    description,
+                    row['requested_pct'] if pd.notna(row.get('requested_pct')) else None,
+                    row['final_pct'] if pd.notna(row.get('final_pct')) else None,
+                    row['requested_dollars'] if pd.notna(row.get('requested_dollars')) else None,
+                    row['final_dollars'] if pd.notna(row.get('final_dollars')) else None,
+                    int(row['policyholders']) if pd.notna(row.get('policyholders')) else None,
+                    row['effective_date_new'],
+                    row['effective_date_renewal'],
+                    row['filing_status'] if pd.notna(row.get('filing_status')) else None,
+                    filename,
+                    product_line
+                ))
+                rows_inserted += 1
+            except Exception as e:
+                print(f"  Error inserting row: {e}")
+                continue
+        
+        conn.commit()
+        print(f"  Inserted/updated {rows_inserted} filings")
+        
+        # Log ingestion
+        cursor.execute("""
+            INSERT INTO silver.ingestion_log (source_file, rows_processed, rows_inserted, started_at, completed_at)
+            VALUES (%s, %s, %s, NOW(), NOW())
+        """, (filename, len(df), rows_inserted))
+        conn.commit()
+        
+        total_inserted += rows_inserted
+    
+    # Update carrier filing counts
+    cursor.execute("""
+        UPDATE silver.stg_carriers c
+        SET filing_count = (
+            SELECT COUNT(*) FROM silver.stg_filings f WHERE f.carrier_id = c.carrier_id
         )
-        carrier_result = cursor.fetchone()
-        carrier_id = carrier_result[0] if carrier_result else None
-        
-        # Parse fields
-        filing_number = row.get('filing_number', '').strip()
-        serff_tracking = row.get('serff_tracking_number', '').strip()
-        company_ref = row.get('company_reference', '').strip()
-        description = row.get('description', '').strip()
-        filing_provision = row.get('filing_provision', '').strip()
-        filing_status = row.get('filing_status', '').strip()
-        
-        date_received = parse_date(row.get('date_received', ''))
-        action_date = parse_date(row.get('action_date', ''))
-        effective_new = parse_date(row.get('effective_date_new', ''))
-        effective_renewal = parse_date(row.get('effective_date_renewal', ''))
-        
-        requested_pct = parse_decimal(row.get('requested_pct', ''))
-        final_pct = parse_decimal(row.get('final_pct', ''))
-        requested_dollars = parse_decimal(row.get('requested_dollars', ''))
-        final_dollars = parse_decimal(row.get('final_dollars', ''))
-        policyholders = parse_int(row.get('policyholders', ''))
-        
-        # Upsert filing
-        cursor.execute("""
-            INSERT INTO silver.stg_filings (
-                filing_number, serff_tracking_number, carrier_id, company_name,
-                company_reference, description, filing_provision, filing_status,
-                date_received, action_date, effective_date_new, effective_date_renewal,
-                requested_change_pct, final_change_pct, 
-                requested_impact_dollars, final_impact_dollars,
-                policyholders_affected, source_hash
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-            )
-            ON CONFLICT (filing_number, company_name) DO UPDATE SET
-                serff_tracking_number = EXCLUDED.serff_tracking_number,
-                description = EXCLUDED.description,
-                filing_provision = EXCLUDED.filing_provision,
-                filing_status = EXCLUDED.filing_status,
-                action_date = EXCLUDED.action_date,
-                final_change_pct = EXCLUDED.final_change_pct,
-                final_impact_dollars = EXCLUDED.final_impact_dollars,
-                source_hash = EXCLUDED.source_hash,
-                updated_at = CURRENT_TIMESTAMP
-        """, (
-            filing_number, serff_tracking, carrier_id, company_name,
-            company_ref, description, filing_provision, filing_status,
-            date_received, action_date, effective_new, effective_renewal,
-            requested_pct, final_pct, requested_dollars, final_dollars,
-            policyholders, source_hash
-        ))
-        filings_loaded += 1
-    
+    """)
     conn.commit()
+    
     cursor.close()
     conn.close()
     
-    return {
-        'status': 'success',
-        'file': file_path,
-        'source_hash': source_hash,
-        'carriers_found': len(carriers),
-        'filings_loaded': filings_loaded
-    }
+    print(f"Total rows inserted: {total_inserted}")
+    context["ti"].xcom_push(key="total_inserted", value=total_inserted)
+    
+    return total_inserted
 
 
-@task
-def log_ingestion_result(results: list[dict]) -> None:
-    """Log ingestion results and print summary."""
-    total_filings = sum(r.get('filings_loaded', 0) for r in results)
-    total_carriers = sum(r.get('carriers_found', 0) for r in results)
+def print_summary(**context):
+    """Print summary of silver layer."""
+    hook = PostgresHook(postgres_conn_id="lahi_postgres")
     
-    print(f"=== Ingestion Complete ===")
-    print(f"Files processed: {len(results)}")
-    print(f"Total carriers: {total_carriers}")
-    print(f"Total filings loaded: {total_filings}")
+    # Get counts
+    carriers = hook.get_first("SELECT COUNT(*) FROM silver.stg_carriers")[0]
+    filings = hook.get_first("SELECT COUNT(*) FROM silver.stg_filings")[0]
     
-    for result in results:
-        print(f"  - {result.get('file')}: {result.get('filings_loaded', 0)} filings, status={result.get('status')}")
+    # Count by product line
+    by_product = hook.get_records("""
+        SELECT product_line, COUNT(*) 
+        FROM silver.stg_filings 
+        WHERE product_line IS NOT NULL
+        GROUP BY product_line 
+        ORDER BY COUNT(*) DESC
+    """)
+    
+    print("=" * 50)
+    print("SILVER LAYER SUMMARY")
+    print("=" * 50)
+    print(f"Carriers: {carriers:,}")
+    print(f"Filings:  {filings:,}")
+    print("\nBy Product Line:")
+    for row in by_product:
+        print(f"  {row[0]:20} {row[1]:,}")
+    print("=" * 50)
+    
+    # Recent filings with rate changes
+    recent = hook.get_records("""
+        SELECT company_name, final_pct, policyholders, filing_status
+        FROM silver.stg_filings
+        WHERE final_pct IS NOT NULL
+        ORDER BY date_received DESC
+        LIMIT 5
+    """)
+    
+    if recent:
+        print("\nRecent rate changes:")
+        for row in recent:
+            print(f"  {row[0][:30]:30} | {row[1]:+6.1f}% | {row[2] or 'N/A':>8} | {row[3]}")
 
 
 with DAG(
-    dag_id='lahi_bronze_to_silver',
-    description='Parse CSV files from landing zone and load into silver layer',
+    dag_id="lahi_bronze_to_silver",
+    default_args=default_args,
+    description="Load landing CSV data into silver layer tables",
+    schedule_interval=None,  # Triggered by ingest DAG
     start_date=datetime(2024, 1, 1),
-    schedule=None,  # Manual trigger for now
     catchup=False,
-    tags=['lahi', 'etl', 'bronze', 'silver'],
+    tags=["lahi", "etl", "silver"],
 ) as dag:
     
-    files = detect_landing_files()
+    dag.doc_md = """
+    ## Bronze to Silver Pipeline
     
-    # Map over files to parse and load each one
-    load_results = parse_and_load_filings.expand(file_path=files)
+    Loads cleaned CSV data from landing zone into PostgreSQL silver layer.
+    Prioritizes delta files for incremental processing.
     
-    log_results = log_ingestion_result(load_results)
+    **Tables:**
+    - `silver.stg_carriers` - Unique insurance companies
+    - `silver.stg_filings` - All rate filings with product_line
+    - `silver.ingestion_log` - Track processed files
+    """
+    
+    find_files = PythonOperator(
+        task_id="find_unprocessed_files",
+        python_callable=find_unprocessed_files,
+        provide_context=True,
+    )
+    
+    load_silver = PythonOperator(
+        task_id="load_to_silver",
+        python_callable=load_to_silver,
+        provide_context=True,
+    )
+    
+    summary = PythonOperator(
+        task_id="print_summary",
+        python_callable=print_summary,
+        provide_context=True,
+    )
+    
+    find_files >> load_silver >> summary
