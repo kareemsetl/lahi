@@ -27,7 +27,7 @@ export default function Dashboard() {
         {/* Content - Foreground */}
         <div className="max-w-6xl mx-auto relative z-10 pointer-events-none">
           {/* Background Map - Large, right side */}
-          <div className="absolute right-0 top-1/2 -translate-y-1/2 translate-x-[20%] pointer-events-auto opacity-40 lg:opacity-50">
+          <div className="absolute right-0 top-1/2 -translate-y-[40%] translate-x-[20%] pointer-events-auto opacity-40 lg:opacity-50">
             <LouisianaMapMini width={700} height={560} />
           </div>
           <div className="max-w-2xl pointer-events-auto">
