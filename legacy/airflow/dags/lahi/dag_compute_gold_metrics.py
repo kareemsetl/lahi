@@ -43,10 +43,10 @@ def compute_carrier_product_cumulative(**context):
     
     # Get all carrier+product combinations with filings
     cursor.execute("""
-        SELECT DISTINCT c.carrier_id, c.company_name, f.product_line
+        SELECT DISTINCT c.carrier_id, c.name, f.product_line
         FROM silver.stg_carriers c
         JOIN silver.stg_filings f ON c.carrier_id = f.carrier_id
-        WHERE f.final_pct IS NOT NULL
+        WHERE f.final_change_pct IS NOT NULL
           AND f.product_line IS NOT NULL
     """)
     combinations = cursor.fetchall()
@@ -57,11 +57,11 @@ def compute_carrier_product_cumulative(**context):
         # Compute cumulative since 2020
         cursor.execute("""
             SELECT 
-                (EXP(SUM(LN(1 + COALESCE(final_pct, 0) / 100.0))) - 1) * 100
+                (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100
             FROM silver.stg_filings
             WHERE carrier_id = %s
               AND product_line = %s
-              AND final_pct IS NOT NULL
+              AND final_change_pct IS NOT NULL
               AND date_received >= '2020-01-01'
               AND filing_status = 'Approved'
         """, (carrier_id, product_line))
@@ -70,11 +70,11 @@ def compute_carrier_product_cumulative(**context):
         # Compute cumulative 12 months
         cursor.execute("""
             SELECT 
-                (EXP(SUM(LN(1 + COALESCE(final_pct, 0) / 100.0))) - 1) * 100
+                (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100
             FROM silver.stg_filings
             WHERE carrier_id = %s
               AND product_line = %s
-              AND final_pct IS NOT NULL
+              AND final_change_pct IS NOT NULL
               AND date_received >= NOW() - INTERVAL '12 months'
               AND filing_status = 'Approved'
         """, (carrier_id, product_line))
@@ -83,11 +83,11 @@ def compute_carrier_product_cumulative(**context):
         # Compute cumulative 24 months
         cursor.execute("""
             SELECT 
-                (EXP(SUM(LN(1 + COALESCE(final_pct, 0) / 100.0))) - 1) * 100
+                (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100
             FROM silver.stg_filings
             WHERE carrier_id = %s
               AND product_line = %s
-              AND final_pct IS NOT NULL
+              AND final_change_pct IS NOT NULL
               AND date_received >= NOW() - INTERVAL '24 months'
               AND filing_status = 'Approved'
         """, (carrier_id, product_line))
@@ -100,11 +100,11 @@ def compute_carrier_product_cumulative(**context):
                 COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '12 months') as cnt_12mo,
                 COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '24 months') as cnt_24mo,
                 MAX(date_received)::date as last_filing,
-                (SELECT final_pct FROM silver.stg_filings 
-                 WHERE carrier_id = %s AND product_line = %s AND final_pct IS NOT NULL 
+                (SELECT final_change_pct FROM silver.stg_filings 
+                 WHERE carrier_id = %s AND product_line = %s AND final_change_pct IS NOT NULL 
                  ORDER BY date_received DESC LIMIT 1) as last_pct
             FROM silver.stg_filings
-            WHERE carrier_id = %s AND product_line = %s AND final_pct IS NOT NULL
+            WHERE carrier_id = %s AND product_line = %s AND final_change_pct IS NOT NULL
         """, (carrier_id, product_line, carrier_id, product_line))
         stats = cursor.fetchone()
         
@@ -197,19 +197,19 @@ def compute_statewide_summary(**context):
              WHERE product_line = 'Homeowners'),
             (SELECT COUNT(*) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
-               AND final_pct IS NOT NULL
+               AND final_change_pct IS NOT NULL
                AND product_line = 'Homeowners'),
-            (SELECT ROUND(AVG(final_pct)::numeric, 2) FROM silver.stg_filings 
+            (SELECT ROUND(AVG(final_change_pct)::numeric, 2) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
-               AND final_pct IS NOT NULL
-               AND product_line = 'Homeowners'),
-            (SELECT COUNT(*) FROM silver.stg_filings 
-             WHERE date_received >= NOW() - INTERVAL '12 months' 
-               AND final_pct > 0
+               AND final_change_pct IS NOT NULL
                AND product_line = 'Homeowners'),
             (SELECT COUNT(*) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
-               AND final_pct < 0
+               AND final_change_pct > 0
+               AND product_line = 'Homeowners'),
+            (SELECT COUNT(*) FROM silver.stg_filings 
+             WHERE date_received >= NOW() - INTERVAL '12 months' 
+               AND final_change_pct < 0
                AND product_line = 'Homeowners')
         ON CONFLICT (state, as_of_date) DO UPDATE SET
             total_carriers = EXCLUDED.total_carriers,

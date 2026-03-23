@@ -148,10 +148,10 @@ def load_to_silver(**context):
         unique_companies = df['company_name'].dropna().unique()
         for company in unique_companies:
             cursor.execute("""
-                INSERT INTO silver.stg_carriers (company_name, first_seen_date, last_seen_date)
-                VALUES (%s, CURRENT_DATE, CURRENT_DATE)
-                ON CONFLICT (company_name) DO UPDATE SET
-                    last_seen_date = CURRENT_DATE,
+                INSERT INTO silver.stg_carriers (name, first_seen_at, last_seen_at)
+                VALUES (%s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (name) DO UPDATE SET
+                    last_seen_at = CURRENT_TIMESTAMP,
                     updated_at = NOW()
             """, (company,))
         
@@ -159,7 +159,7 @@ def load_to_silver(**context):
         print(f"  Upserted {len(unique_companies)} carriers")
         
         # Get carrier IDs
-        cursor.execute("SELECT carrier_id, company_name FROM silver.stg_carriers")
+        cursor.execute("SELECT carrier_id, name FROM silver.stg_carriers")
         carrier_map = {row[1]: row[0] for row in cursor.fetchall()}
         
         # Insert filings
@@ -173,23 +173,30 @@ def load_to_silver(**context):
                 description = row['description'] if pd.notna(row.get('description')) else None
                 product_line = extract_product_line(description)
                 
+                # Generate a filing number from company + date + hash of description
+                import hashlib
+                desc_hash = hashlib.md5((description or '').encode()).hexdigest()[:16]
+                filing_number = desc_hash
+                
                 cursor.execute("""
                     INSERT INTO silver.stg_filings (
-                        carrier_id, company_name, date_received, description,
-                        requested_pct, final_pct, requested_dollars, final_dollars,
-                        policyholders, effective_date_new, effective_date_renewal,
-                        filing_status, source_file, product_line
+                        filing_number, carrier_id, company_name, date_received, description,
+                        requested_change_pct, final_change_pct, 
+                        requested_impact_dollars, final_impact_dollars,
+                        policyholders_affected, effective_date_new, effective_date_renewal,
+                        filing_status, product_line
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (company_name, date_received, description) DO UPDATE SET
-                        requested_pct = EXCLUDED.requested_pct,
-                        final_pct = EXCLUDED.final_pct,
-                        requested_dollars = EXCLUDED.requested_dollars,
-                        final_dollars = EXCLUDED.final_dollars,
-                        policyholders = EXCLUDED.policyholders,
+                    ON CONFLICT (filing_number, company_name) DO UPDATE SET
+                        requested_change_pct = EXCLUDED.requested_change_pct,
+                        final_change_pct = EXCLUDED.final_change_pct,
+                        requested_impact_dollars = EXCLUDED.requested_impact_dollars,
+                        final_impact_dollars = EXCLUDED.final_impact_dollars,
+                        policyholders_affected = EXCLUDED.policyholders_affected,
                         filing_status = EXCLUDED.filing_status,
                         product_line = EXCLUDED.product_line,
-                        ingested_at = NOW()
+                        updated_at = NOW()
                 """, (
+                    filing_number,
                     carrier_id,
                     row['company_name'],
                     row['date_received'] if pd.notna(row['date_received']) else None,
@@ -202,7 +209,6 @@ def load_to_silver(**context):
                     row['effective_date_new'],
                     row['effective_date_renewal'],
                     row['filing_status'] if pd.notna(row.get('filing_status')) else None,
-                    filename,
                     product_line
                 ))
                 rows_inserted += 1
@@ -223,12 +229,15 @@ def load_to_silver(**context):
         total_inserted += rows_inserted
     
     # Update carrier filing counts
-    cursor.execute("""
-        UPDATE silver.stg_carriers c
-        SET filing_count = (
-            SELECT COUNT(*) FROM silver.stg_filings f WHERE f.carrier_id = c.carrier_id
-        )
-    """)
+    try:
+        cursor.execute("""
+            UPDATE silver.stg_carriers c
+            SET filing_count = (
+                SELECT COUNT(*) FROM silver.stg_filings f WHERE f.carrier_id = c.carrier_id
+            )
+        """)
+    except Exception as e:
+        print(f"  Warning: Could not update filing counts: {e}")
     conn.commit()
     
     cursor.close()
@@ -269,9 +278,9 @@ def print_summary(**context):
     
     # Recent filings with rate changes
     recent = hook.get_records("""
-        SELECT company_name, final_pct, policyholders, filing_status
+        SELECT company_name, final_change_pct, policyholders_affected, filing_status
         FROM silver.stg_filings
-        WHERE final_pct IS NOT NULL
+        WHERE final_change_pct IS NOT NULL
         ORDER BY date_received DESC
         LIMIT 5
     """)
@@ -279,7 +288,8 @@ def print_summary(**context):
     if recent:
         print("\nRecent rate changes:")
         for row in recent:
-            print(f"  {row[0][:30]:30} | {row[1]:+6.1f}% | {row[2] or 'N/A':>8} | {row[3]}")
+            pct = float(row[1]) if row[1] else 0
+            print(f"  {row[0][:30]:30} | {pct:+6.1f}% | {row[2] or 'N/A':>8} | {row[3]}")
 
 
 with DAG(
