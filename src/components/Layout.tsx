@@ -80,14 +80,6 @@ export default function Layout({ children }: LayoutProps) {
             >
               About
             </Link>
-            <Link 
-              to="/map-dev" 
-              className={`text-xs font-mono px-2 py-1 rounded transition-colors ${
-                isActive('/map-dev') ? 'bg-[#2d2926] text-white' : 'bg-[#e8e3dc] text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              🛠️
-            </Link>
           </div>
         </div>
       </nav>
