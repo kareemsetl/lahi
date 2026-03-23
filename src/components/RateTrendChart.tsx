@@ -27,7 +27,7 @@ interface RateTrendChartProps {
 }
 
 export default function RateTrendChart({ 
-  title = 'Cumulative Rate Increases Over Time',
+  title = 'Filing Volume & Average Rate Impact',
   showControls = true 
 }: RateTrendChartProps) {
   const [chartType, setChartType] = useState<ChartType>('area');
@@ -119,7 +119,7 @@ export default function RateTrendChart({
         <div>
           <h3 className="text-2xl font-semibold text-[#2d2926]">{title}</h3>
           <p className="text-[#2d2926]/50 mt-1">
-            Monthly filing activity and average rate changes since 2020
+            Monthly filings and their average rate impact since 2020
           </p>
         </div>
         
