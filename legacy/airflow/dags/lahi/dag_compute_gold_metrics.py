@@ -54,84 +54,93 @@ def compute_carrier_product_cumulative(**context):
     
     computed = 0
     for carrier_id, company_name, product_line in combinations:
-        # Compute cumulative since 2020
-        cursor.execute("""
-            SELECT 
-                (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100
-            FROM silver.stg_filings
-            WHERE carrier_id = %s
-              AND product_line = %s
-              AND final_change_pct IS NOT NULL
-              AND date_received >= '2020-01-01'
-              AND (filing_status LIKE 'Approved%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
-        """, (carrier_id, product_line))
-        cum_2020 = cursor.fetchone()[0] or 0
+        try:
+            cid = str(carrier_id)
+            
+            # Compute cumulative since 2020
+            cursor.execute("""
+                SELECT 
+                    COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0)
+                FROM silver.stg_filings
+                WHERE carrier_id = %s::uuid
+                  AND product_line = %s
+                  AND final_change_pct IS NOT NULL
+                  AND date_received >= '2020-01-01'
+                  AND (filing_status LIKE 'Approved%%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
+            """, (cid, product_line))
+            result = cursor.fetchone()
+            cum_2020 = float(result[0]) if result and result[0] is not None else 0.0
         
-        # Compute cumulative 12 months
-        cursor.execute("""
-            SELECT 
-                (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100
-            FROM silver.stg_filings
-            WHERE carrier_id = %s
-              AND product_line = %s
-              AND final_change_pct IS NOT NULL
-              AND date_received >= NOW() - INTERVAL '12 months'
-              AND (filing_status LIKE 'Approved%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
-        """, (carrier_id, product_line))
-        cum_12mo = cursor.fetchone()[0] or 0
-        
-        # Compute cumulative 24 months
-        cursor.execute("""
-            SELECT 
-                (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100
-            FROM silver.stg_filings
-            WHERE carrier_id = %s
-              AND product_line = %s
-              AND final_change_pct IS NOT NULL
-              AND date_received >= NOW() - INTERVAL '24 months'
-              AND (filing_status LIKE 'Approved%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
-        """, (carrier_id, product_line))
-        cum_24mo = cursor.fetchone()[0] or 0
-        
-        # Get filing counts for this carrier+product
-        cursor.execute("""
-            SELECT 
-                COUNT(*) as total,
-                COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '12 months') as cnt_12mo,
-                COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '24 months') as cnt_24mo,
-                MAX(date_received)::date as last_filing,
-                (SELECT final_change_pct FROM silver.stg_filings 
-                 WHERE carrier_id = %s AND product_line = %s AND final_change_pct IS NOT NULL 
-                 ORDER BY date_received DESC LIMIT 1) as last_pct
-            FROM silver.stg_filings
-            WHERE carrier_id = %s AND product_line = %s AND final_change_pct IS NOT NULL
-        """, (carrier_id, product_line, carrier_id, product_line))
-        stats = cursor.fetchone()
-        
-        # Upsert into new carrier+product metrics table
-        cursor.execute("""
-            INSERT INTO gold.carrier_product_cumulative_metrics (
-                carrier_id, company_name, product_line, as_of_date,
-                cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
-                filing_count_total, filing_count_12mo, filing_count_24mo,
-                last_filing_date, last_change_pct
-            ) VALUES (%s, %s, %s, CURRENT_DATE, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (carrier_id, product_line, as_of_date) DO UPDATE SET
-                cumulative_since_2020_pct = EXCLUDED.cumulative_since_2020_pct,
-                cumulative_12mo_pct = EXCLUDED.cumulative_12mo_pct,
-                cumulative_24mo_pct = EXCLUDED.cumulative_24mo_pct,
-                filing_count_total = EXCLUDED.filing_count_total,
-                filing_count_12mo = EXCLUDED.filing_count_12mo,
-                filing_count_24mo = EXCLUDED.filing_count_24mo,
-                last_filing_date = EXCLUDED.last_filing_date,
-                last_change_pct = EXCLUDED.last_change_pct,
-                computed_at = NOW()
-        """, (
-            carrier_id, company_name, product_line,
-            round(cum_2020, 3), round(cum_12mo, 3), round(cum_24mo, 3),
-            stats[0], stats[1], stats[2], stats[3], stats[4]
-        ))
-        computed += 1
+            # Compute cumulative 12 months
+            cursor.execute("""
+                SELECT 
+                    COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0)
+                FROM silver.stg_filings
+                WHERE carrier_id = %s::uuid
+                  AND product_line = %s
+                  AND final_change_pct IS NOT NULL
+                  AND date_received >= NOW() - INTERVAL '12 months'
+                  AND (filing_status LIKE 'Approved%%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
+            """, (cid, product_line))
+            result = cursor.fetchone()
+            cum_12mo = float(result[0]) if result and result[0] is not None else 0.0
+            
+            # Compute cumulative 24 months
+            cursor.execute("""
+                SELECT 
+                    COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0)
+                FROM silver.stg_filings
+                WHERE carrier_id = %s::uuid
+                  AND product_line = %s
+                  AND final_change_pct IS NOT NULL
+                  AND date_received >= NOW() - INTERVAL '24 months'
+                  AND (filing_status LIKE 'Approved%%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
+            """, (cid, product_line))
+            result = cursor.fetchone()
+            cum_24mo = float(result[0]) if result and result[0] is not None else 0.0
+            
+            # Get filing counts for this carrier+product
+            cursor.execute("""
+                SELECT 
+                    COUNT(*) as total,
+                    COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '12 months') as cnt_12mo,
+                    COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '24 months') as cnt_24mo,
+                    MAX(date_received)::date as last_filing,
+                    (SELECT final_change_pct FROM silver.stg_filings 
+                     WHERE carrier_id = %s::uuid AND product_line = %s AND final_change_pct IS NOT NULL 
+                     ORDER BY date_received DESC LIMIT 1) as last_pct
+                FROM silver.stg_filings
+                WHERE carrier_id = %s::uuid AND product_line = %s AND final_change_pct IS NOT NULL
+            """, (cid, product_line, cid, product_line))
+            stats = cursor.fetchone()
+            
+            # Upsert into new carrier+product metrics table
+            cursor.execute("""
+                INSERT INTO gold.carrier_product_cumulative_metrics (
+                    carrier_id, company_name, product_line, as_of_date,
+                    cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
+                    filing_count_total, filing_count_12mo, filing_count_24mo,
+                    last_filing_date, last_change_pct
+                ) VALUES (%s::uuid, %s, %s, CURRENT_DATE, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (carrier_id, product_line, as_of_date) DO UPDATE SET
+                    cumulative_since_2020_pct = EXCLUDED.cumulative_since_2020_pct,
+                    cumulative_12mo_pct = EXCLUDED.cumulative_12mo_pct,
+                    cumulative_24mo_pct = EXCLUDED.cumulative_24mo_pct,
+                    filing_count_total = EXCLUDED.filing_count_total,
+                    filing_count_12mo = EXCLUDED.filing_count_12mo,
+                    filing_count_24mo = EXCLUDED.filing_count_24mo,
+                    last_filing_date = EXCLUDED.last_filing_date,
+                    last_change_pct = EXCLUDED.last_change_pct,
+                    computed_at = NOW()
+            """, (
+                cid, company_name, product_line,
+                round(cum_2020, 3), round(cum_12mo, 3), round(cum_24mo, 3),
+                stats[0], stats[1], stats[2], stats[3], stats[4]
+            ))
+            computed += 1
+        except Exception as e:
+            print(f"Error processing {company_name} / {product_line}: {e}")
+            continue
     
     conn.commit()
     
