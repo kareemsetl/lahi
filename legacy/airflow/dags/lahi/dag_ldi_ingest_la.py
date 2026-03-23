@@ -298,9 +298,9 @@ def log_ingestion(**context):
     try:
         hook = PostgresHook(postgres_conn_id="lahi_postgres")
         hook.run("""
-            INSERT INTO bronze.ingestion_log (source, run_date, rows_ingested, status)
-            VALUES ('ldi_filings', %s, %s, 'success')
-        """, parameters=(ds, new_count))
+            INSERT INTO bronze.raw_ingestion_log (source, row_count, pulled_at, status)
+            VALUES ('ldi_filings', %s, %s::date, 'success')
+        """, parameters=(new_count, ds))
         print(f"📝 Logged ingestion: {new_count} rows on {ds}")
     except Exception as e:
         print(f"⚠️ Could not log ingestion: {e}")
