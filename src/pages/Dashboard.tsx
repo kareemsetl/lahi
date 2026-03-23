@@ -1,12 +1,24 @@
 /**
  * Dashboard Page - Main landing page
- * Based on Design4Warm aesthetic
+ * Now powered by real data from the API
  */
 
 import { Link } from 'react-router-dom';
+import { useMarketSummary, useTopCarriers } from '../api/hooks';
+import { formatPercent } from '../api/client';
 import RateTrendChart from '../components/RateTrendChart';
 
 export default function Dashboard() {
+  const { data: marketSummary, isLoading: loadingMarket } = useMarketSummary();
+  const { data: topCarriers, isLoading: loadingCarriers } = useTopCarriers(5);
+
+  // Derive stats from market summary
+  const avgIncrease = marketSummary?.avgChange12moPct 
+    ? `${parseFloat(marketSummary.avgChange12moPct).toFixed(1)}%`
+    : '—';
+  const totalCarriers = marketSummary?.totalCarriers?.toString() || '—';
+  const totalFilings = marketSummary?.totalFilings?.toLocaleString() || '—';
+
   return (
     <>
       {/* Hero */}
@@ -50,19 +62,47 @@ export default function Dashboard() {
       <section className="py-16 px-6">
         <div className="max-w-6xl mx-auto">
           <div className="grid grid-cols-3 gap-6">
-            {[
-              { value: '92.6%', label: 'Average increase', sublabel: 'Since 2020 for homeowners', color: 'bg-[#e67e5a]' },
-              { value: '255', label: 'Insurance companies', sublabel: 'Tracked in Louisiana', color: 'bg-[#c4a77d]' },
-              { value: '5,465', label: 'Rate filings', sublabel: 'Analyzed and explained', color: 'bg-[#3d6b59]' },
-            ].map((stat, i) => (
-              <div key={i} className="bg-white rounded-3xl p-8 shadow-sm border border-[#e8e3dc]">
-                <div className={`inline-block px-3 py-1 ${stat.color} text-white rounded-full text-xs font-medium mb-4`}>
-                  {stat.sublabel}
-                </div>
-                <div className="text-4xl font-bold mb-1">{stat.value}</div>
-                <div className="text-[#2d2926]/50">{stat.label}</div>
+            <div className="bg-white rounded-3xl p-8 shadow-sm border border-[#e8e3dc]">
+              <div className="inline-block px-3 py-1 bg-[#e67e5a] text-white rounded-full text-xs font-medium mb-4">
+                Average 12-month change
               </div>
-            ))}
+              <div className="text-4xl font-bold mb-1">
+                {loadingMarket ? (
+                  <span className="animate-pulse bg-[#f5f1eb] rounded h-10 w-24 inline-block" />
+                ) : (
+                  `+${avgIncrease}`
+                )}
+              </div>
+              <div className="text-[#2d2926]/50">Approved rate changes</div>
+            </div>
+            
+            <div className="bg-white rounded-3xl p-8 shadow-sm border border-[#e8e3dc]">
+              <div className="inline-block px-3 py-1 bg-[#c4a77d] text-white rounded-full text-xs font-medium mb-4">
+                Tracked in Louisiana
+              </div>
+              <div className="text-4xl font-bold mb-1">
+                {loadingMarket ? (
+                  <span className="animate-pulse bg-[#f5f1eb] rounded h-10 w-20 inline-block" />
+                ) : (
+                  totalCarriers
+                )}
+              </div>
+              <div className="text-[#2d2926]/50">Insurance companies</div>
+            </div>
+            
+            <div className="bg-white rounded-3xl p-8 shadow-sm border border-[#e8e3dc]">
+              <div className="inline-block px-3 py-1 bg-[#3d6b59] text-white rounded-full text-xs font-medium mb-4">
+                Analyzed and explained
+              </div>
+              <div className="text-4xl font-bold mb-1">
+                {loadingMarket ? (
+                  <span className="animate-pulse bg-[#f5f1eb] rounded h-10 w-24 inline-block" />
+                ) : (
+                  totalFilings
+                )}
+              </div>
+              <div className="text-[#2d2926]/50">Rate filings</div>
+            </div>
           </div>
         </div>
       </section>
@@ -151,29 +191,49 @@ export default function Dashboard() {
           </div>
 
           <div className="space-y-4">
-            {[
-              { name: 'Progressive Property Insurance', pct: 93.85, filings: 16 },
-              { name: 'Allied Trust Insurance', pct: 93.70, filings: 13 },
-              { name: 'Louisiana Farm Bureau', pct: 92.60, filings: 13 },
-              { name: 'Southern Farm Bureau', pct: 92.60, filings: 13 },
-              { name: 'Citizens Louisiana', pct: 87.43, filings: 11 },
-            ].map((carrier, i) => (
-              <div key={i} className="bg-white rounded-2xl p-6 border border-[#e8e3dc] flex items-center justify-between hover:shadow-md transition-shadow cursor-pointer">
-                <div className="flex items-center gap-4">
-                  <div className="w-10 h-10 rounded-full bg-[#f5f1eb] flex items-center justify-center text-sm font-medium text-[#2d2926]/40">
-                    {i + 1}
+            {loadingCarriers ? (
+              // Loading skeleton
+              Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="bg-white rounded-2xl p-6 border border-[#e8e3dc] flex items-center justify-between animate-pulse">
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-full bg-[#f5f1eb]" />
+                    <div>
+                      <div className="h-5 w-48 bg-[#f5f1eb] rounded mb-2" />
+                      <div className="h-4 w-24 bg-[#f5f1eb] rounded" />
+                    </div>
                   </div>
-                  <div>
-                    <div className="font-medium">{carrier.name}</div>
-                    <div className="text-sm text-[#2d2926]/40">{carrier.filings} rate filings</div>
+                  <div className="text-right">
+                    <div className="h-8 w-24 bg-[#f5f1eb] rounded" />
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-2xl font-bold text-[#e67e5a]">+{carrier.pct}%</div>
-                  <div className="text-xs text-[#2d2926]/40">cumulative</div>
-                </div>
-              </div>
-            ))}
+              ))
+            ) : (
+              topCarriers?.map((carrier, i) => (
+                <Link
+                  key={carrier.carrierId}
+                  to={`/carriers/${carrier.carrierId}`}
+                  className="bg-white rounded-2xl p-6 border border-[#e8e3dc] flex items-center justify-between hover:shadow-md transition-shadow cursor-pointer block"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-full bg-[#f5f1eb] flex items-center justify-center text-sm font-medium text-[#2d2926]/40">
+                      {i + 1}
+                    </div>
+                    <div>
+                      <div className="font-medium">{carrier.companyName}</div>
+                      <div className="text-sm text-[#2d2926]/40">
+                        {carrier.filingCountTotal || 0} rate filings
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-2xl font-bold text-[#e67e5a]">
+                      {formatPercent(carrier.cumulativeSince2020Pct)}
+                    </div>
+                    <div className="text-xs text-[#2d2926]/40">cumulative</div>
+                  </div>
+                </Link>
+              ))
+            )}
           </div>
         </div>
       </section>
@@ -188,7 +248,7 @@ export default function Dashboard() {
             Free access during our beta period. No credit card required.
           </p>
           <Link 
-            to="/trends"
+            to="/carriers"
             className="inline-block px-12 py-5 bg-white text-[#3d6b59] rounded-full font-medium text-lg hover:bg-[#f5f1eb] transition-colors"
           >
             Start exploring for free

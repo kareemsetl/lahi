@@ -1,11 +1,10 @@
 /**
  * Rate Trend Time Series Chart
- * 
- * Interactive visualization showing carrier rate increases over time.
- * Uses Recharts with the Design4Warm color palette.
+ * Powered by real data from API
  */
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
+import { useMonthlyTrends, useTopCarriers } from '../api/hooks';
 import {
   LineChart,
   Line,
@@ -19,93 +18,6 @@ import {
   AreaChart,
 } from 'recharts';
 
-// Carrier type definition
-interface Carrier {
-  id: number;
-  name: string;
-  color: string;
-}
-
-// Data point type
-interface DataPoint {
-  period: string;
-  year: number;
-  quarter: number;
-  [carrierName: string]: string | number;
-}
-
-// Tooltip payload type
-interface TooltipPayloadItem {
-  name: string;
-  value: number;
-  color: string;
-}
-
-// Custom Tooltip component - defined at module level
-function CustomTooltip({ active, payload, label }: {
-  active?: boolean;
-  payload?: TooltipPayloadItem[];
-  label?: string;
-}) {
-  if (!active || !payload) return null;
-  
-  return (
-    <div className="bg-white rounded-xl shadow-lg border border-[#e8e3dc] p-4">
-      <p className="font-medium text-[#2d2926] mb-2">{label}</p>
-      {payload.map((entry) => (
-        <div key={entry.name} className="flex items-center gap-2 text-sm">
-          <div 
-            className="w-3 h-3 rounded-full" 
-            style={{ backgroundColor: entry.color }}
-          />
-          <span className="text-[#2d2926]/60">{entry.name}:</span>
-          <span className="font-medium">+{entry.value.toFixed(1)}%</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// Mock data generator - will be replaced with real DB queries
-function generateMockData(): { data: DataPoint[]; carriers: Carrier[] } {
-  const carriers: Carrier[] = [
-    { id: 1, name: 'Progressive Property', color: '#e67e5a' },
-    { id: 2, name: 'Allied Trust', color: '#c4a77d' },
-    { id: 3, name: 'LA Farm Bureau', color: '#3d6b59' },
-    { id: 4, name: 'Citizens LA', color: '#8b7355' },
-    { id: 5, name: 'State Farm', color: '#5a7d9a' },
-  ];
-
-  const data: DataPoint[] = [];
-  const cumulatives: Record<number, number> = {};
-  carriers.forEach(c => { cumulatives[c.id] = 100; });
-
-  for (let year = 2020; year <= 2024; year++) {
-    for (let quarter = 1; quarter <= 4; quarter++) {
-      if (year === 2024 && quarter > 1) break;
-      
-      const point: DataPoint = {
-        period: `${String(year)} Q${String(quarter)}`,
-        year,
-        quarter,
-      };
-
-      carriers.forEach(carrier => {
-        // Random rate increase 0-8% per quarter
-        const increase = Math.random() * 8;
-        cumulatives[carrier.id] = cumulatives[carrier.id] * (1 + increase / 100);
-        point[carrier.name] = Math.round((cumulatives[carrier.id] - 100) * 100) / 100;
-      });
-
-      data.push(point);
-    }
-  }
-
-  return { data, carriers };
-}
-
-const { data: mockData, carriers: mockCarriers } = generateMockData();
-
 type ChartType = 'line' | 'area';
 type TimeRange = 'all' | '2y' | '1y';
 
@@ -118,40 +30,88 @@ export default function RateTrendChart({
   title = 'Cumulative Rate Increases Over Time',
   showControls = true 
 }: RateTrendChartProps) {
-  const [chartType, setChartType] = useState<ChartType>('line');
-  const [selectedCarriers, setSelectedCarriers] = useState<number[]>(
-    mockCarriers.map(c => c.id)
-  );
+  const [chartType, setChartType] = useState<ChartType>('area');
   const [timeRange, setTimeRange] = useState<TimeRange>('all');
+  
+  const { data: monthlyTrends, isLoading: loadingTrends } = useMonthlyTrends();
+  const { data: topCarriers, isLoading: loadingCarriers } = useTopCarriers(5);
 
-  const toggleCarrier = (id: number) => {
-    setSelectedCarriers(prev => 
-      prev.includes(id) 
-        ? prev.filter(c => c !== id)
-        : [...prev, id]
-    );
-  };
-
-  const handleTimeRangeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    setTimeRange(e.target.value as TimeRange);
-  };
-
-  const handleChartTypeChange = (type: ChartType) => {
-    setChartType(type);
-  };
-
-  // Filter data based on time range
-  const filteredData = mockData.filter(d => {
-    switch (timeRange) {
-      case '2y': return d.year >= 2023;
-      case '1y': return d.year >= 2024;
-      default: return true;
+  // Transform data for chart
+  const chartData = useMemo(() => {
+    if (!monthlyTrends) return [];
+    
+    // Filter by time range
+    let filtered = monthlyTrends;
+    const now = new Date();
+    if (timeRange === '2y') {
+      const twoYearsAgo = new Date(now.getFullYear() - 2, now.getMonth(), 1);
+      filtered = monthlyTrends.filter(m => new Date(m.month) >= twoYearsAgo);
+    } else if (timeRange === '1y') {
+      const oneYearAgo = new Date(now.getFullYear() - 1, now.getMonth(), 1);
+      filtered = monthlyTrends.filter(m => new Date(m.month) >= oneYearAgo);
     }
-  });
+    
+    // Calculate cumulative filing activity and average change
+    let cumulativeFilings = 0;
+    let cumulativeChange = 0;
+    
+    return filtered.map(m => {
+      cumulativeFilings += m.filingCount;
+      const avgChange = m.avgApprovedChangePct ? parseFloat(m.avgApprovedChangePct) : 0;
+      cumulativeChange += avgChange * (m.filingCount / 100); // Weighted by filing count
+      
+      const date = new Date(m.month);
+      return {
+        period: date.toLocaleDateString('en-US', { year: '2-digit', month: 'short' }),
+        month: m.month,
+        avgChange: avgChange,
+        filingCount: m.filingCount,
+        cumulativeFilings,
+        increaseCount: m.increaseCount,
+        decreaseCount: m.decreaseCount,
+        pctIncreasing: m.pctIncreasing ? parseFloat(m.pctIncreasing) : 0,
+      };
+    });
+  }, [monthlyTrends, timeRange]);
 
-  const activeCarriers = mockCarriers.filter(c => selectedCarriers.includes(c.id));
+  // Calculate summary stats
+  const stats = useMemo(() => {
+    if (!monthlyTrends || !topCarriers) return null;
+    
+    const totalFilings = monthlyTrends.reduce((sum, m) => sum + m.filingCount, 0);
+    const avgChanges = monthlyTrends
+      .filter(m => m.avgApprovedChangePct)
+      .map(m => parseFloat(m.avgApprovedChangePct!));
+    const overallAvg = avgChanges.length > 0 
+      ? avgChanges.reduce((a, b) => a + b, 0) / avgChanges.length 
+      : 0;
+    
+    const highestCarrier = topCarriers[0];
+    const lowestCarrier = topCarriers[topCarriers.length - 1];
+    
+    return {
+      highest: highestCarrier?.cumulativeSince2020Pct 
+        ? parseFloat(highestCarrier.cumulativeSince2020Pct) 
+        : 0,
+      average: overallAvg,
+      lowest: lowestCarrier?.cumulativeSince2020Pct 
+        ? parseFloat(lowestCarrier.cumulativeSince2020Pct) 
+        : 0,
+      totalCarriers: topCarriers.length,
+      totalFilings,
+    };
+  }, [monthlyTrends, topCarriers]);
 
-  const formatYAxisTick = (v: number): string => `+${String(v)}%`;
+  const isLoading = loadingTrends || loadingCarriers;
+
+  if (isLoading) {
+    return (
+      <div className="bg-white rounded-3xl border border-[#e8e3dc] p-8">
+        <div className="h-8 w-64 bg-[#f5f1eb] rounded animate-pulse mb-4" />
+        <div className="h-[400px] bg-[#f5f1eb] rounded animate-pulse" />
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white rounded-3xl border border-[#e8e3dc] p-8">
@@ -159,7 +119,7 @@ export default function RateTrendChart({
         <div>
           <h3 className="text-2xl font-semibold text-[#2d2926]">{title}</h3>
           <p className="text-[#2d2926]/50 mt-1">
-            Tracking cumulative homeowners insurance rate changes since 2020
+            Monthly filing activity and average rate changes since 2020
           </p>
         </div>
         
@@ -167,7 +127,7 @@ export default function RateTrendChart({
           <div className="flex gap-2">
             <select
               value={timeRange}
-              onChange={handleTimeRangeChange}
+              onChange={(e) => setTimeRange(e.target.value as TimeRange)}
               className="px-4 py-2 rounded-lg border border-[#e8e3dc] text-sm bg-white text-[#2d2926]"
             >
               <option value="all">All Time</option>
@@ -177,7 +137,7 @@ export default function RateTrendChart({
             
             <div className="flex rounded-lg border border-[#e8e3dc] overflow-hidden">
               <button
-                onClick={() => { handleChartTypeChange('line'); }}
+                onClick={() => setChartType('line')}
                 className={`px-4 py-2 text-sm ${
                   chartType === 'line' 
                     ? 'bg-[#3d6b59] text-white' 
@@ -187,7 +147,7 @@ export default function RateTrendChart({
                 Line
               </button>
               <button
-                onClick={() => { handleChartTypeChange('area'); }}
+                onClick={() => setChartType('area')}
                 className={`px-4 py-2 text-sm ${
                   chartType === 'area' 
                     ? 'bg-[#3d6b59] text-white' 
@@ -201,115 +161,147 @@ export default function RateTrendChart({
         )}
       </div>
 
-      {/* Carrier toggles */}
-      {showControls && (
-        <div className="flex flex-wrap gap-2 mb-6">
-          {mockCarriers.map(carrier => (
-            <button
-              key={carrier.id}
-              onClick={() => { toggleCarrier(carrier.id); }}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-sm transition-all ${
-                selectedCarriers.includes(carrier.id)
-                  ? 'bg-[#f5f1eb] text-[#2d2926]'
-                  : 'bg-transparent text-[#2d2926]/40 border border-[#e8e3dc]'
-              }`}
-            >
-              <div 
-                className={`w-3 h-3 rounded-full transition-opacity ${
-                  selectedCarriers.includes(carrier.id) ? 'opacity-100' : 'opacity-30'
-                }`}
-                style={{ backgroundColor: carrier.color }}
-              />
-              {carrier.name}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* Chart */}
       <div className="h-[400px]">
         <ResponsiveContainer width="100%" height="100%">
           {chartType === 'line' ? (
-            <LineChart data={filteredData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+            <LineChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e8e3dc" />
               <XAxis 
                 dataKey="period" 
                 stroke="#2d2926" 
                 strokeOpacity={0.3}
                 fontSize={12}
+                interval="preserveStartEnd"
               />
               <YAxis 
+                yAxisId="left"
                 stroke="#2d2926" 
                 strokeOpacity={0.3}
                 fontSize={12}
-                tickFormatter={formatYAxisTick}
+                tickFormatter={(v) => `${v}`}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <YAxis 
+                yAxisId="right"
+                orientation="right"
+                stroke="#2d2926" 
+                strokeOpacity={0.3}
+                fontSize={12}
+                tickFormatter={(v) => `${v}%`}
+              />
+              <Tooltip 
+                contentStyle={{ 
+                  borderRadius: '12px', 
+                  border: '1px solid #e8e3dc',
+                  boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
+                }}
+              />
               <Legend />
-              {activeCarriers.map(carrier => (
-                <Line
-                  key={carrier.id}
-                  type="monotone"
-                  dataKey={carrier.name}
-                  stroke={carrier.color}
-                  strokeWidth={2}
-                  dot={false}
-                  activeDot={{ r: 6, strokeWidth: 2, stroke: '#fff' }}
-                />
-              ))}
+              <Line
+                yAxisId="left"
+                type="monotone"
+                dataKey="filingCount"
+                name="Filings"
+                stroke="#c4a77d"
+                strokeWidth={2}
+                dot={false}
+              />
+              <Line
+                yAxisId="right"
+                type="monotone"
+                dataKey="avgChange"
+                name="Avg Change %"
+                stroke="#e67e5a"
+                strokeWidth={2}
+                dot={false}
+              />
             </LineChart>
           ) : (
-            <AreaChart data={filteredData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+            <AreaChart data={chartData} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="colorFilings" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#c4a77d" stopOpacity={0.3}/>
+                  <stop offset="95%" stopColor="#c4a77d" stopOpacity={0}/>
+                </linearGradient>
+                <linearGradient id="colorChange" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#e67e5a" stopOpacity={0.3}/>
+                  <stop offset="95%" stopColor="#e67e5a" stopOpacity={0}/>
+                </linearGradient>
+              </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#e8e3dc" />
               <XAxis 
                 dataKey="period" 
                 stroke="#2d2926" 
                 strokeOpacity={0.3}
                 fontSize={12}
+                interval="preserveStartEnd"
               />
               <YAxis 
+                yAxisId="left"
                 stroke="#2d2926" 
                 strokeOpacity={0.3}
                 fontSize={12}
-                tickFormatter={formatYAxisTick}
               />
-              <Tooltip content={<CustomTooltip />} />
+              <YAxis 
+                yAxisId="right"
+                orientation="right"
+                stroke="#2d2926" 
+                strokeOpacity={0.3}
+                fontSize={12}
+                tickFormatter={(v) => `${v}%`}
+              />
+              <Tooltip 
+                contentStyle={{ 
+                  borderRadius: '12px', 
+                  border: '1px solid #e8e3dc',
+                  boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
+                }}
+              />
               <Legend />
-              {activeCarriers.map(carrier => (
-                <Area
-                  key={carrier.id}
-                  type="monotone"
-                  dataKey={carrier.name}
-                  stroke={carrier.color}
-                  fill={carrier.color}
-                  fillOpacity={0.1}
-                  strokeWidth={2}
-                />
-              ))}
+              <Area
+                yAxisId="left"
+                type="monotone"
+                dataKey="filingCount"
+                name="Filings"
+                stroke="#c4a77d"
+                fill="url(#colorFilings)"
+                strokeWidth={2}
+              />
+              <Area
+                yAxisId="right"
+                type="monotone"
+                dataKey="avgChange"
+                name="Avg Change %"
+                stroke="#e67e5a"
+                fill="url(#colorChange)"
+                strokeWidth={2}
+              />
             </AreaChart>
           )}
         </ResponsiveContainer>
       </div>
 
       {/* Summary stats */}
-      <div className="mt-8 pt-6 border-t border-[#e8e3dc] grid grid-cols-4 gap-4">
-        <div className="text-center">
-          <div className="text-2xl font-bold text-[#e67e5a]">+92.6%</div>
-          <div className="text-sm text-[#2d2926]/50">Highest increase</div>
+      {stats && (
+        <div className="mt-8 pt-6 border-t border-[#e8e3dc] grid grid-cols-4 gap-4">
+          <div className="text-center">
+            <div className="text-2xl font-bold text-[#e67e5a]">+{stats.highest.toFixed(1)}%</div>
+            <div className="text-sm text-[#2d2926]/50">Highest cumulative</div>
+          </div>
+          <div className="text-center">
+            <div className="text-2xl font-bold text-[#3d6b59]">+{stats.average.toFixed(1)}%</div>
+            <div className="text-sm text-[#2d2926]/50">Avg monthly change</div>
+          </div>
+          <div className="text-center">
+            <div className="text-2xl font-bold text-[#c4a77d]">+{stats.lowest.toFixed(1)}%</div>
+            <div className="text-sm text-[#2d2926]/50">Lowest top-5</div>
+          </div>
+          <div className="text-center">
+            <div className="text-2xl font-bold text-[#2d2926]">{stats.totalFilings.toLocaleString()}</div>
+            <div className="text-sm text-[#2d2926]/50">Total filings</div>
+          </div>
         </div>
-        <div className="text-center">
-          <div className="text-2xl font-bold text-[#3d6b59]">+45.2%</div>
-          <div className="text-sm text-[#2d2926]/50">Market average</div>
-        </div>
-        <div className="text-center">
-          <div className="text-2xl font-bold text-[#c4a77d]">+18.3%</div>
-          <div className="text-sm text-[#2d2926]/50">Lowest increase</div>
-        </div>
-        <div className="text-center">
-          <div className="text-2xl font-bold text-[#2d2926]">255</div>
-          <div className="text-sm text-[#2d2926]/50">Carriers tracked</div>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

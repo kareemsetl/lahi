@@ -23,7 +23,7 @@ export default function Layout({ children }: LayoutProps) {
             <span className="text-xl font-semibold">LAHI</span>
           </Link>
           
-          <div className="flex items-center gap-8">
+          <div className="flex items-center gap-6">
             <Link 
               to="/" 
               className={`text-sm transition-colors ${
@@ -33,12 +33,36 @@ export default function Layout({ children }: LayoutProps) {
               Dashboard
             </Link>
             <Link 
+              to="/filings" 
+              className={`text-sm transition-colors ${
+                isActive('/filings') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
+              }`}
+            >
+              Filings
+            </Link>
+            <Link 
               to="/carriers" 
               className={`text-sm transition-colors ${
                 isActive('/carriers') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
               }`}
             >
-              All Carriers
+              Carriers
+            </Link>
+            <Link 
+              to="/parishes" 
+              className={`text-sm transition-colors ${
+                isActive('/parishes') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
+              }`}
+            >
+              Parishes
+            </Link>
+            <Link 
+              to="/trends" 
+              className={`text-sm transition-colors ${
+                isActive('/trends') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
+              }`}
+            >
+              Trends
             </Link>
             <Link 
               to="/compare" 
@@ -47,14 +71,6 @@ export default function Layout({ children }: LayoutProps) {
               }`}
             >
               Compare
-            </Link>
-            <Link 
-              to="/trends" 
-              className={`text-sm transition-colors ${
-                isActive('/trends') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Rate Trends
             </Link>
             <Link 
               to="/about" 

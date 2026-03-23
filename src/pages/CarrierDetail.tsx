@@ -1,0 +1,305 @@
+/**
+ * CarrierDetail Page - Individual carrier deep dive
+ * Powered by real data from API
+ */
+
+import { useParams, Link } from 'react-router-dom';
+import { useCarrierDetail, useCarrierHistory } from '../api/hooks';
+import { formatPercent, formatDate, parsePercent } from '../api/client';
+import {
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Area,
+  AreaChart,
+} from 'recharts';
+
+export default function CarrierDetail() {
+  const { carrierId } = useParams<{ carrierId: string }>();
+  const carrierIdNum = carrierId ? parseInt(carrierId) : null;
+  const { data: carrier, isLoading, error } = useCarrierDetail(carrierIdNum);
+  const { data: historyData } = useCarrierHistory(carrierIdNum);
+
+  if (isLoading) {
+    return (
+      <div className="px-6 py-12">
+        <div className="max-w-6xl mx-auto">
+          <div className="mb-6">
+            <div className="h-4 w-24 bg-[#f5f1eb] rounded animate-pulse" />
+          </div>
+          <div className="h-10 w-96 bg-[#f5f1eb] rounded animate-pulse mb-4" />
+          <div className="h-6 w-64 bg-[#f5f1eb] rounded animate-pulse mb-10" />
+          <div className="grid grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="bg-white rounded-2xl border border-[#e8e3dc] p-6 animate-pulse">
+                <div className="h-4 w-20 bg-[#f5f1eb] rounded mb-2" />
+                <div className="h-10 w-24 bg-[#f5f1eb] rounded" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !carrier) {
+    return (
+      <div className="px-6 py-12">
+        <div className="max-w-6xl mx-auto text-center">
+          <div className="text-6xl mb-4">🔍</div>
+          <h1 className="text-2xl font-semibold mb-2">Carrier Not Found</h1>
+          <p className="text-[#2d2926]/60 mb-6">
+            We couldn't find a carrier with that ID.
+          </p>
+          <Link 
+            to="/carriers"
+            className="px-6 py-3 bg-[#3d6b59] text-white rounded-full font-medium hover:bg-[#2d5445] transition-colors"
+          >
+            ← Back to All Carriers
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const cumulative = parsePercent(carrier.cumulativeSince2020Pct);
+
+  // Use real history data if available, otherwise generate approximate
+  const cumulativeHistory = historyData?.history?.length 
+    ? historyData.history.map(h => ({
+        period: new Date(h.month).toLocaleDateString('en-US', { year: 'numeric', month: 'short' }),
+        cumulative: h.cumulativePct ? parseFloat(h.cumulativePct) : 0,
+      }))
+    : generateApproximateHistory(cumulative);
+
+  return (
+    <div className="px-6 py-12">
+      <div className="max-w-6xl mx-auto">
+        {/* Breadcrumb */}
+        <div className="mb-6">
+          <Link to="/carriers" className="text-[#3d6b59] hover:underline text-sm">
+            ← All Carriers
+          </Link>
+        </div>
+
+        {/* Header */}
+        <div className="flex items-start justify-between mb-10">
+          <div>
+            <h1 className="text-4xl font-semibold mb-2">{carrier.companyName}</h1>
+            <div className="flex items-center gap-4 text-[#2d2926]/50">
+              <span>State: {carrier.state || 'LA'}</span>
+              <span>•</span>
+              <span>{carrier.filingCountTotal || 0} total filings</span>
+              {carrier.lastFilingDate && (
+                <>
+                  <span>•</span>
+                  <span>Last filed {formatDate(carrier.lastFilingDate)}</span>
+                </>
+              )}
+            </div>
+          </div>
+          <Link
+            to={`/compare?carriers=${carrier.carrierId}`}
+            className="px-6 py-3 border-2 border-[#e8e3dc] rounded-full font-medium hover:border-[#3d6b59] transition-colors"
+          >
+            Compare with others
+          </Link>
+        </div>
+
+        {/* Key Metrics Row */}
+        <div className="grid grid-cols-4 gap-4 mb-10">
+          <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
+            <div className="text-sm text-[#2d2926]/50 mb-1">Cumulative Since 2020</div>
+            <div className="text-4xl font-bold text-[#e67e5a]">
+              {formatPercent(carrier.cumulativeSince2020Pct)}
+            </div>
+            <div className="text-xs text-[#2d2926]/40 mt-1">Stacking all approved changes</div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
+            <div className="text-sm text-[#2d2926]/50 mb-1">Rolling 12 Months</div>
+            <div className="text-4xl font-bold text-[#c4a77d]">
+              {formatPercent(carrier.cumulative12moPct)}
+            </div>
+            <div className="text-xs text-[#2d2926]/40 mt-1">
+              {carrier.filingCount12mo || 0} filings this year
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
+            <div className="text-sm text-[#2d2926]/50 mb-1">Rolling 24 Months</div>
+            <div className="text-4xl font-bold text-[#2d2926]">
+              {formatPercent(carrier.cumulative24moPct)}
+            </div>
+            <div className="text-xs text-[#2d2926]/40 mt-1">
+              {carrier.filingCount24mo || 0} filings
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
+            <div className="text-sm text-[#2d2926]/50 mb-1">Last Change</div>
+            <div className="text-4xl font-bold text-[#3d6b59]">
+              {formatPercent(carrier.lastChangePct)}
+            </div>
+            <div className="text-xs text-[#2d2926]/40 mt-1">Most recent filing</div>
+          </div>
+        </div>
+
+        {/* Cumulative Chart */}
+        <div className="bg-white rounded-3xl border border-[#e8e3dc] p-6 mb-10">
+          <h3 className="text-xl font-semibold mb-2">Cumulative Rate Impact</h3>
+          <p className="text-[#2d2926]/50 text-sm mb-6">
+            {historyData?.history?.length 
+              ? 'Rate changes over time from actual filing data'
+              : 'Approximate trajectory (based on current cumulative)'}
+          </p>
+          <div className="h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={cumulativeHistory}>
+                <defs>
+                  <linearGradient id="colorCumulative" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#e67e5a" stopOpacity={0.2}/>
+                    <stop offset="95%" stopColor="#e67e5a" stopOpacity={0}/>
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e8e3dc" />
+                <XAxis 
+                  dataKey="period" 
+                  stroke="#2d2926" 
+                  strokeOpacity={0.3}
+                  fontSize={12}
+                  tickLine={false}
+                />
+                <YAxis 
+                  stroke="#2d2926" 
+                  strokeOpacity={0.3}
+                  fontSize={12}
+                  tickLine={false}
+                  tickFormatter={(v) => `+${v}%`}
+                />
+                <Tooltip 
+                  contentStyle={{ 
+                    borderRadius: '12px', 
+                    border: '1px solid #e8e3dc',
+                    boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
+                  }}
+                  formatter={(value) => [`+${Number(value).toFixed(1)}%`, 'Cumulative']}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="cumulative"
+                  stroke="#e67e5a"
+                  strokeWidth={3}
+                  fill="url(#colorCumulative)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Product Breakdown (if available) */}
+        {carrier.products && carrier.products.length > 0 && (
+          <div className="bg-white rounded-3xl border border-[#e8e3dc] overflow-hidden mb-10">
+            <div className="p-6 border-b border-[#e8e3dc]">
+              <h3 className="text-xl font-semibold">By Product Line</h3>
+              <p className="text-[#2d2926]/50 text-sm">Rate changes by insurance product</p>
+            </div>
+            
+            <table className="w-full">
+              <thead className="bg-[#f5f1eb]">
+                <tr>
+                  <th className="text-left px-6 py-3 text-sm font-medium text-[#2d2926]/60">Product</th>
+                  <th className="text-right px-6 py-3 text-sm font-medium text-[#2d2926]/60">Cumulative</th>
+                  <th className="text-right px-6 py-3 text-sm font-medium text-[#2d2926]/60">12mo</th>
+                  <th className="text-right px-6 py-3 text-sm font-medium text-[#2d2926]/60">Filings</th>
+                </tr>
+              </thead>
+              <tbody>
+                {carrier.products.map((product, i) => (
+                  <tr key={i} className="border-t border-[#e8e3dc]">
+                    <td className="px-6 py-4 font-medium">{product.productLine}</td>
+                    <td className="text-right px-6 py-4">
+                      <span className="font-bold text-[#e67e5a]">
+                        {formatPercent(product.cumulativeSince2020Pct)}
+                      </span>
+                    </td>
+                    <td className="text-right px-6 py-4 text-[#2d2926]/60">
+                      {formatPercent(product.cumulative12moPct)}
+                    </td>
+                    <td className="text-right px-6 py-4 text-[#2d2926]/60">
+                      {product.filingCountTotal || 0}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* What This Means */}
+        <div className="bg-gradient-to-r from-[#faf5ef] to-[#f5f1eb] rounded-3xl p-8 border border-[#e8e3dc]">
+          <h3 className="text-xl font-semibold mb-4">What This Means For You</h3>
+          <div className="grid grid-cols-2 gap-8">
+            <div>
+              <h4 className="font-medium mb-2 flex items-center gap-2">
+                <span className="text-xl">💰</span> Premium Impact
+              </h4>
+              <p className="text-[#2d2926]/70 text-sm leading-relaxed">
+                If you've been with {carrier.companyName} since 2020, your base premium has 
+                likely increased by approximately <strong>{cumulative.toFixed(1)}%</strong>. 
+                On a $2,000 annual policy, that's roughly <strong>${Math.round(2000 * cumulative / 100)}</strong> more 
+                per year than you were paying in 2020.
+              </p>
+            </div>
+            <div>
+              <h4 className="font-medium mb-2 flex items-center gap-2">
+                <span className="text-xl">📊</span> Compared to Market
+              </h4>
+              <p className="text-[#2d2926]/70 text-sm leading-relaxed">
+                The statewide median cumulative increase is around 40% since 2020. 
+                {cumulative > 40 
+                  ? ` ${carrier.companyName} has increased rates ${(cumulative - 40).toFixed(1)} percentage points more than the median.`
+                  : ` ${carrier.companyName} has increased rates ${(40 - cumulative).toFixed(1)} percentage points less than the median.`
+                }
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Link to filings */}
+        <div className="mt-8 text-center">
+          <Link 
+            to={`/filings?search=${encodeURIComponent(carrier.companyName)}`}
+            className="text-[#3d6b59] font-medium hover:underline"
+          >
+            View all filings from {carrier.companyName} →
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Generate approximate cumulative history based on final cumulative value
+// This is a placeholder until we have actual time series data
+function generateApproximateHistory(finalCumulative: number) {
+  const quarters = [];
+  const totalQuarters = 25; // Q1 2020 to Q1 2026
+  
+  for (let i = 0; i < totalQuarters; i++) {
+    const year = 2020 + Math.floor(i / 4);
+    const quarter = (i % 4) + 1;
+    
+    if (year > 2026 || (year === 2026 && quarter > 1)) break;
+    
+    // Simple exponential interpolation to final value
+    const progress = i / (totalQuarters - 1);
+    const cumulative = finalCumulative * Math.pow(progress, 0.8); // Slight curve
+    
+    quarters.push({
+      period: `${year} Q${quarter}`,
+      cumulative: Math.round(cumulative * 10) / 10,
+    });
+  }
+  
+  return quarters;
+}

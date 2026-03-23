@@ -8,8 +8,8 @@ const API_BASE = '/api';
 export interface CarrierMetrics {
   carrierId: number;
   companyName: string;
-  state: string;
-  asOfDate: string;
+  state?: string;
+  asOfDate: string | null;
   cumulativeSince2020Pct: string | null;
   cumulative12moPct: string | null;
   cumulative24moPct: string | null;
@@ -18,7 +18,7 @@ export interface CarrierMetrics {
   filingCount24mo: number | null;
   lastFilingDate: string | null;
   lastChangePct: string | null;
-  computedAt: string;
+  computedAt: string | null;
 }
 
 export interface CarrierProductMetrics {
@@ -38,16 +38,15 @@ export interface CarrierWithProducts extends CarrierMetrics {
 
 export interface MarketSummary {
   id: number;
-  state: string;
-  asOfDate: string;
-  totalCarriers: number;
-  activeCarriers12mo: number;
-  totalFilings: number;
-  filings12mo: number;
+  state: string | null;
+  asOfDate: string | null;
+  totalCarriers: number | null;
+  activeCarriers12mo: number | null;
+  totalFilings: number | null;
+  filings12mo: number | null;
   avgChange12moPct: string | null;
-  medianChange12moPct: string | null;
-  increases12mo: number;
-  decreases12mo: number;
+  increases12mo: number | null;
+  decreases12mo: number | null;
 }
 
 export interface ComparisonResult {
@@ -123,4 +122,124 @@ export function formatDate(dateStr: string | null): string {
     month: 'short',
     year: 'numeric'
   });
+}
+
+// Classification summary type
+export interface ClassificationSummary {
+  classificationType: string;
+  state: string | null;
+  asOfDate: string | null;
+  filingCount: number;
+  filingCount12mo: number;
+  avgConfidence: string | null;
+  reviewedCount: number;
+  avgApprovedChangePct: string | null;
+  pctOfTotal: string | null;
+}
+
+// Monthly trend type
+export interface MonthlyTrend {
+  month: string;
+  state: string | null;
+  avgApprovedChangePct: string | null;
+  filingCount: number;
+  carrierCount: number;
+  increaseCount: number;
+  decreaseCount: number;
+  flatCount: number;
+  unknownCount: number;
+  pctIncreasing: string | null;
+}
+
+// Carrier history type
+export interface CarrierHistoryPoint {
+  companyName: string | null;
+  month: string;
+  filingCount: number | null;
+  avgChangePct: string | null;
+  cumulativePct: string | null;
+  state: string | null;
+}
+
+export interface CarrierHistoryResponse {
+  carrierId: number;
+  companyName: string;
+  history: CarrierHistoryPoint[];
+}
+
+// Get classifications
+export async function getClassifications(): Promise<ClassificationSummary[]> {
+  const res = await fetch(`${API_BASE}/classifications`);
+  if (!res.ok) {
+    throw new Error('Failed to fetch classifications');
+  }
+  return res.json();
+}
+
+// Get monthly trends
+export async function getMonthlyTrends(): Promise<MonthlyTrend[]> {
+  const res = await fetch(`${API_BASE}/trends/monthly`);
+  if (!res.ok) {
+    throw new Error('Failed to fetch monthly trends');
+  }
+  return res.json();
+}
+
+// Get carrier history
+export async function getCarrierHistory(carrierId: number): Promise<CarrierHistoryResponse> {
+  const res = await fetch(`${API_BASE}/carriers/${carrierId}/history`);
+  if (!res.ok) {
+    throw new Error('Failed to fetch carrier history');
+  }
+  return res.json();
+}
+
+// Filing type
+export interface Filing {
+  id: number;
+  filingNumber: string | null;
+  serffTrackingNumber: string | null;
+  carrierId: string | null;
+  companyName: string | null;
+  lineOfBusiness: string | null;
+  filingType: string | null;
+  filingProvision: string | null;
+  description: string | null;
+  dateReceived: string | null;
+  actionDate: string | null;
+  effectiveDateNew: string | null;
+  requestedChangePct: string | null;
+  finalChangePct: string | null;
+  policyholdersAffected: number | null;
+  filingStatus: string | null;
+  sourceUrl: string | null;
+  productLine: string | null;
+}
+
+export interface FilingsResponse {
+  filings: Filing[];
+  total: number;
+  hasMore: boolean;
+}
+
+// Get filings
+export async function getFilings(options?: { 
+  search?: string; 
+  status?: string; 
+  carrierId?: number;
+  limit?: number;
+  offset?: number;
+}): Promise<FilingsResponse> {
+  const params = new URLSearchParams();
+  if (options?.search) params.set('search', options.search);
+  if (options?.status) params.set('status', options.status);
+  if (options?.carrierId) params.set('carrierId', options.carrierId.toString());
+  if (options?.limit) params.set('limit', options.limit.toString());
+  if (options?.offset) params.set('offset', options.offset.toString());
+  
+  const res = await fetch(`${API_BASE}/filings?${params}`);
+  if (!res.ok) {
+    throw new Error('Failed to fetch filings');
+  }
+  return res.json();
 }
