@@ -4,16 +4,17 @@ dag_bronze_to_silver.py
 Transforms raw CSV data from landing zone into silver layer tables.
 - Upserts carriers
 - Upserts filings
-- Updates rate impacts summary
 """
 
 from datetime import datetime, timedelta
 from airflow import DAG
-from airflow.operators.python import PythonOperator
-from airflow.providers.postgres.operators.postgres import PostgresOperator
+from airflow.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.providers.postgres.hooks.postgres import PostgresHook
 import os
 import glob
+
+from lahi.filing_classifier import analyze_filing_impact
 
 
 default_args = {
@@ -31,8 +32,6 @@ def find_unprocessed_files(**context):
     
     Prioritizes delta files over full files for incremental processing.
     """
-    import pandas as pd
-    
     landing_path = os.environ.get("STORAGE_PATH", "/opt/airflow/data/landing")
     
     # Find delta files first (incremental), then fallback to regular CSVs
@@ -95,6 +94,138 @@ def extract_product_line(description):
     return 'Other'
 
 
+def table_exists(cursor, schema_name, table_name):
+    cursor.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.tables
+            WHERE table_schema = %s AND table_name = %s
+        )
+        """,
+        (schema_name, table_name),
+    )
+    return bool(cursor.fetchone()[0])
+
+
+def column_exists(cursor, schema_name, table_name, column_name):
+    cursor.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = %s
+              AND table_name = %s
+              AND column_name = %s
+        )
+        """,
+        (schema_name, table_name, column_name),
+    )
+    return bool(cursor.fetchone()[0])
+
+
+def get_filing_pk_column(cursor):
+    for candidate in ("id", "filing_id"):
+        if column_exists(cursor, "silver", "stg_filings", candidate):
+            return candidate
+    return None
+
+
+def get_classification_fk_column(cursor):
+    for candidate in ("filing_id", "id"):
+        if column_exists(cursor, "silver", "filing_classifications", candidate):
+            return candidate
+    return None
+
+
+def ensure_primary_classification_storage(cursor, classification_fk_column):
+    if classification_fk_column != "filing_id":
+        return
+
+    # Keep only one primary classification row per filing. Prefer manually-reviewed
+    # records when they exist, otherwise keep the most recently updated row.
+    cursor.execute(
+        """
+        DELETE FROM silver.filing_classifications fc
+        WHERE EXISTS (
+            SELECT 1
+            FROM silver.filing_classifications newer
+            WHERE newer.filing_id = fc.filing_id
+              AND (
+                COALESCE(newer.manually_reviewed, FALSE)::int,
+                COALESCE(newer.updated_at, newer.created_at),
+                newer.id
+              ) > (
+                COALESCE(fc.manually_reviewed, FALSE)::int,
+                COALESCE(fc.updated_at, fc.created_at),
+                fc.id
+              )
+        )
+        """
+    )
+
+    cursor.execute(
+        """
+        DELETE FROM silver.filing_classifications fc
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM silver.stg_filings f
+            WHERE f.id = fc.filing_id
+        )
+        """
+    )
+
+    cursor.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_filing_classifications_one_per_filing
+        ON silver.filing_classifications (filing_id)
+        """
+    )
+
+
+def upsert_filing_classification(cursor, filing_pk_column, classification_fk_column, filing_number, company_name, classification):
+    if not filing_pk_column or not classification_fk_column:
+        return False
+
+    cursor.execute(
+        f"""
+        SELECT {filing_pk_column}
+        FROM silver.stg_filings
+        WHERE filing_number = %s AND company_name = %s
+        LIMIT 1
+        """,
+        (filing_number, company_name),
+    )
+    filing_row = cursor.fetchone()
+
+    if not filing_row:
+        return False
+
+    filing_pk = filing_row[0]
+    classification_type = classification["classification_type"]
+    confidence_score = classification["confidence_score"]
+    classifier_version = classification["classifier_version"]
+
+    cursor.execute(
+        f"""
+        INSERT INTO silver.filing_classifications (
+            {classification_fk_column},
+            classification_type,
+            confidence_score,
+            classifier_version
+        ) VALUES (%s, %s, %s, %s)
+        ON CONFLICT ({classification_fk_column}) DO UPDATE SET
+            classification_type = EXCLUDED.classification_type,
+            confidence_score = EXCLUDED.confidence_score,
+            classifier_version = EXCLUDED.classifier_version,
+            updated_at = NOW()
+        """,
+        (filing_pk, classification_type, confidence_score, classifier_version),
+    )
+
+    return True
+
+
 def load_to_silver(**context):
     """Load CSV data into silver tables."""
     import pandas as pd
@@ -116,6 +247,15 @@ def load_to_silver(**context):
         ADD COLUMN IF NOT EXISTS source_file TEXT
     """)
     conn.commit()
+
+    classifications_available = table_exists(cursor, "silver", "filing_classifications")
+    filing_pk_column = get_filing_pk_column(cursor)
+    classification_fk_column = get_classification_fk_column(cursor) if classifications_available else None
+    classification_count = 0
+
+    if classifications_available and classification_fk_column:
+        ensure_primary_classification_storage(cursor, classification_fk_column)
+        conn.commit()
     
     total_inserted = 0
     
@@ -230,6 +370,30 @@ def load_to_silver(**context):
                     filename,
                 ))
                 rows_inserted += 1
+
+                if classifications_available and filing_pk_column and classification_fk_column:
+                    classification = analyze_filing_impact(
+                        {
+                            "filing_type": row.get("filing_type") if pd.notna(row.get("filing_type")) else None,
+                            "filing_provision": row.get("filing_provision") if pd.notna(row.get("filing_provision")) else None,
+                            "description": description,
+                            "requested_change_pct": row.get("requested_pct") if pd.notna(row.get("requested_pct")) else None,
+                            "final_change_pct": row.get("final_pct") if pd.notna(row.get("final_pct")) else None,
+                            "effective_date_new": row.get("effective_date_new"),
+                            "effective_date_renewal": row.get("effective_date_renewal"),
+                            "filing_status": row.get("filing_status") if pd.notna(row.get("filing_status")) else None,
+                        }
+                    )
+
+                    if upsert_filing_classification(
+                        cursor,
+                        filing_pk_column,
+                        classification_fk_column,
+                        filing_number,
+                        row["company_name"],
+                        classification,
+                    ):
+                        classification_count += 1
             except Exception as e:
                 print(f"  Error inserting row: {e}")
                 continue
@@ -262,6 +426,8 @@ def load_to_silver(**context):
     conn.close()
     
     print(f"Total rows inserted: {total_inserted}")
+    if classifications_available:
+        print(f"Classifications upserted: {classification_count}")
     context["ti"].xcom_push(key="total_inserted", value=total_inserted)
     
     return total_inserted
@@ -310,11 +476,19 @@ def print_summary(**context):
             print(f"  {row[0][:30]:30} | {pct:+6.1f}% | {row[2] or 'N/A':>8} | {row[3]}")
 
 
+def should_trigger_gold(**context):
+    """Only trigger gold if silver loaded at least one new filing row."""
+    total_inserted = context["ti"].xcom_pull(task_ids="load_to_silver", key="total_inserted") or 0
+    should_run = total_inserted > 0
+    print(f"Trigger gold metrics: {should_run} (rows inserted: {total_inserted})")
+    return should_run
+
+
 with DAG(
     dag_id="lahi_bronze_to_silver",
     default_args=default_args,
-    description="Load landing CSV data into silver layer tables",
-    schedule_interval=None,  # Triggered by ingest DAG
+    description="Poll landing CSV data into silver layer tables",
+    schedule_interval="*/15 * * * *",  # Poll landing zone for manually dropped files
     start_date=datetime(2024, 1, 1),
     catchup=False,
     tags=["lahi", "etl", "silver"],
@@ -325,6 +499,8 @@ with DAG(
     
     Loads cleaned CSV data from landing zone into PostgreSQL silver layer.
     Prioritizes delta files for incremental processing.
+    This DAG now polls the landing directory directly so manually dropped files
+    continue flowing without a separate ingest DAG.
     
     **Tables:**
     - `silver.stg_carriers` - Unique insurance companies
@@ -349,5 +525,17 @@ with DAG(
         python_callable=print_summary,
         provide_context=True,
     )
+
+    gate_gold = ShortCircuitOperator(
+        task_id="gate_gold_trigger",
+        python_callable=should_trigger_gold,
+        provide_context=True,
+    )
+
+    trigger_gold = TriggerDagRunOperator(
+        task_id="trigger_gold_metrics",
+        trigger_dag_id="lahi_compute_gold_metrics",
+        wait_for_completion=False,
+    )
     
-    find_files >> load_silver >> summary
+    find_files >> load_silver >> summary >> gate_gold >> trigger_gold

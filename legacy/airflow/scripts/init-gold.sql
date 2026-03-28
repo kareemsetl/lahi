@@ -27,87 +27,59 @@ CREATE INDEX IF NOT EXISTS idx_raw_filings_pulled ON raw.filings(pulled_at);
 -------------------------------------------------
 CREATE SCHEMA IF NOT EXISTS gold;
 
--- Carrier cumulative metrics (the stacking formula)
+-- Carrier cumulative metrics (legacy homeowners-focused rollup)
 CREATE TABLE IF NOT EXISTS gold.carrier_cumulative_metrics (
     id SERIAL PRIMARY KEY,
-    carrier_id INTEGER REFERENCES silver.stg_carriers(carrier_id),
+    carrier_id UUID NOT NULL REFERENCES silver.stg_carriers(carrier_id),
     company_name TEXT NOT NULL,
-    state TEXT DEFAULT 'LA',
-    as_of_date DATE DEFAULT CURRENT_DATE,
-    
-    -- Cumulative stacking: ∏(1 + rᵢ) - 1
+    as_of_date DATE NOT NULL DEFAULT CURRENT_DATE,
     cumulative_since_2020_pct NUMERIC(8,3),
     cumulative_12mo_pct NUMERIC(8,3),
     cumulative_24mo_pct NUMERIC(8,3),
-    
-    -- Counts
     filing_count_total INTEGER,
     filing_count_12mo INTEGER,
     filing_count_24mo INTEGER,
-    
-    -- Latest filing info
     last_filing_date DATE,
     last_change_pct NUMERIC(8,3),
-    
     computed_at TIMESTAMP DEFAULT NOW(),
-    
     UNIQUE(carrier_id, as_of_date)
 );
 
 CREATE INDEX IF NOT EXISTS idx_gold_carrier_metrics_date ON gold.carrier_cumulative_metrics(as_of_date);
 CREATE INDEX IF NOT EXISTS idx_gold_carrier_metrics_carrier ON gold.carrier_cumulative_metrics(carrier_id);
 
--- Statewide summary metrics
+-- Statewide homeowners summary metrics
 CREATE TABLE IF NOT EXISTS gold.statewide_summary (
     id SERIAL PRIMARY KEY,
-    state TEXT DEFAULT 'LA',
-    as_of_date DATE DEFAULT CURRENT_DATE,
-    
-    -- Aggregates
+    state TEXT NOT NULL DEFAULT 'LA',
+    as_of_date DATE NOT NULL DEFAULT CURRENT_DATE,
     total_carriers INTEGER,
     active_carriers_12mo INTEGER,
     total_filings INTEGER,
     filings_12mo INTEGER,
-    
-    -- Rate change stats
     avg_change_12mo_pct NUMERIC(8,3),
-    median_change_12mo_pct NUMERIC(8,3),
     increases_12mo INTEGER,
     decreases_12mo INTEGER,
-    
-    -- Cumulative statewide (weighted by policyholders)
-    weighted_cumulative_12mo_pct NUMERIC(8,3),
-    
     computed_at TIMESTAMP DEFAULT NOW(),
-    
     UNIQUE(state, as_of_date)
 );
 
--- Carrier + Product Line cumulative metrics (primary table)
+-- Carrier + product line cumulative metrics (primary gold table)
 CREATE TABLE IF NOT EXISTS gold.carrier_product_cumulative_metrics (
     id SERIAL PRIMARY KEY,
-    carrier_id INTEGER REFERENCES silver.stg_carriers(carrier_id),
+    carrier_id UUID NOT NULL REFERENCES silver.stg_carriers(carrier_id),
     company_name TEXT NOT NULL,
     product_line TEXT NOT NULL,
-    state TEXT DEFAULT 'LA',
-    as_of_date DATE DEFAULT CURRENT_DATE,
-    
-    -- Cumulative stacking: ∏(1 + rᵢ) - 1
+    as_of_date DATE NOT NULL DEFAULT CURRENT_DATE,
     cumulative_since_2020_pct NUMERIC(8,3),
     cumulative_12mo_pct NUMERIC(8,3),
     cumulative_24mo_pct NUMERIC(8,3),
-    
-    -- Counts
     filing_count_total INTEGER,
     filing_count_12mo INTEGER,
     filing_count_24mo INTEGER,
-    
-    -- Latest filing info
     last_filing_date DATE,
     last_change_pct NUMERIC(8,3),
-    
     computed_at TIMESTAMP DEFAULT NOW(),
-    
     UNIQUE(carrier_id, product_line, as_of_date)
 );
 

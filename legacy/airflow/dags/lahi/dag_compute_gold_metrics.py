@@ -251,6 +251,28 @@ def compute_statewide_summary(**context):
     print("Statewide summary updated (Homeowners product line)")
 
 
+def refresh_gold_views(**context):
+    """Refresh gold materialized views used by the app."""
+    hook = PostgresHook(postgres_conn_id="lahi_postgres")
+    views = (
+        "gold.classification_summary",
+        "gold.monthly_market_trend",
+        "gold.carrier_monthly_history",
+    )
+
+    refreshed = 0
+    for view_name in views:
+        exists = hook.get_first("SELECT to_regclass(%s)", parameters=(view_name,))
+        if not exists or exists[0] is None:
+            print(f"Skipping missing materialized view: {view_name}")
+            continue
+
+        hook.run(f"REFRESH MATERIALIZED VIEW {view_name}")
+        refreshed += 1
+
+    print(f"Refreshed {refreshed} gold materialized views")
+
+
 def print_top_movers(**context):
     """Print carriers with biggest cumulative changes BY PRODUCT LINE."""
     hook = PostgresHook(postgres_conn_id="lahi_postgres")
@@ -339,7 +361,7 @@ with DAG(
     dag_id="lahi_compute_gold_metrics",
     default_args=default_args,
     description="Compute cumulative stacking and gold layer metrics (per product line)",
-    schedule_interval="0 8 * * *",  # Daily at 8am (after ingest)
+    schedule_interval=None,  # Triggered after silver ingest finishes
     start_date=datetime(2024, 1, 1),
     catchup=False,
     tags=["lahi", "gold", "metrics"],
@@ -382,6 +404,12 @@ with DAG(
         python_callable=compute_statewide_summary,
         provide_context=True,
     )
+
+    refresh_views = PythonOperator(
+        task_id="refresh_gold_views",
+        python_callable=refresh_gold_views,
+        provide_context=True,
+    )
     
     top_movers = PythonOperator(
         task_id="print_top_movers",
@@ -389,4 +417,4 @@ with DAG(
         provide_context=True,
     )
     
-    compute_carrier >> compute_state >> top_movers
+    compute_carrier >> compute_state >> refresh_views >> top_movers
