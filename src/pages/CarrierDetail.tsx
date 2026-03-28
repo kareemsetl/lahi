@@ -70,6 +70,8 @@ export default function CarrierDetail() {
   }
 
   const cumulative = parsePercent(carrier.cumulativeSince2020Pct);
+  const latestChangedPct = carrier.lastChangedPct ?? carrier.lastChangePct;
+  const latestChangedValue = parsePercent(latestChangedPct);
   const premiumDelta = Math.round(2000 * cumulative / 100);
   const marketAvg12mo = marketSummary?.avgChange12moPct
     ? parsePercent(marketSummary.avgChange12moPct)
@@ -160,10 +162,16 @@ export default function CarrierDetail() {
           </div>
           <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
             <div className="text-sm text-[#2d2926]/50 mb-1">Last Change</div>
-            <div className="text-4xl font-bold text-[#3d6b59]">
-              {formatPercent(carrier.lastChangePct)}
+            <div className={`text-4xl font-bold ${
+              latestChangedValue > 0 ? 'text-[#e67e5a]' : latestChangedValue < 0 ? 'text-[#3d6b59]' : 'text-[#2d2926]'
+            }`}>
+              {formatPercent(latestChangedPct ?? null)}
             </div>
-            <div className="text-xs text-[#2d2926]/40 mt-1">Most recent filing</div>
+            <div className="text-xs text-[#2d2926]/40 mt-1">
+              {carrier.lastChangedDate
+                ? `Filed ${formatDate(carrier.lastChangedDate)}`
+                : 'No filing with surfaced change'}
+            </div>
           </div>
         </div>
 

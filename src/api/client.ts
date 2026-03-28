@@ -22,6 +22,8 @@ export interface CarrierMetrics {
   filingCount24mo: number | null;
   lastFilingDate: string | null;
   lastChangePct: string | null;
+  lastChangedDate?: string | null;
+  lastChangedPct?: string | null;
   computedAt: string | null;
 }
 
@@ -247,6 +249,8 @@ export async function getFilings(options?: {
   search?: string; 
   status?: string; 
   type?: Exclude<FilingTaxonomyType, 'flat'>;
+  excludeStatuses?: string[];
+  excludeTypes?: Exclude<FilingTaxonomyType, 'flat'>[];
   carrierId?: CarrierId;
   limit?: number;
   offset?: number;
@@ -255,6 +259,8 @@ export async function getFilings(options?: {
   if (options?.search) params.set('search', options.search);
   if (options?.status) params.set('status', options.status);
   if (options?.type) params.set('type', options.type);
+  if (options?.excludeStatuses?.length) params.set('excludeStatus', options.excludeStatuses.join(','));
+  if (options?.excludeTypes?.length) params.set('excludeType', options.excludeTypes.join(','));
   if (options?.carrierId) params.set('carrierId', options.carrierId.toString());
   if (options?.limit) params.set('limit', options.limit.toString());
   if (options?.offset) params.set('offset', options.offset.toString());

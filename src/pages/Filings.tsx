@@ -23,6 +23,14 @@ const statusColors: Record<string, string> = {
   'Disapproved': 'text-[#e67e5a] bg-[#e67e5a]/10',
 };
 
+const statusFilterOptions = [
+  { value: 'Approved', label: 'Approved' },
+  { value: 'Pending', label: 'Pending' },
+  { value: 'Withdrawn', label: 'Withdrawn' },
+] as const;
+
+const defaultExcludedTypes: Filing['primaryImpactType'][] = ['informational_or_unclear'];
+
 export default function Filings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('search') || '');
@@ -30,14 +38,27 @@ export default function Filings() {
   const [typeFilter, setTypeFilter] = useState<Filing['primaryImpactType'] | 'all'>(
     (searchParams.get('type') as Filing['primaryImpactType'] | null) || 'all'
   );
+  const [excludedStatuses, setExcludedStatuses] = useState<string[]>(
+    (searchParams.get('excludeStatus') || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean)
+  );
+  const [excludedTypes, setExcludedTypes] = useState<Filing['primaryImpactType'][]>(
+    ((searchParams.get('excludeType') || '') ? searchParams.get('excludeType')!.split(',') : defaultExcludedTypes)
+      .map((value) => value.trim())
+      .filter(Boolean) as Filing['primaryImpactType'][]
+  );
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const carrierId = searchParams.get('carrierId') || undefined;
-  const { data: searchSuggestions } = useCarriers({ limit: 6 });
+  const { data: searchSuggestions } = useCarriers({ limit: 500 });
 
   const { data, isLoading, error } = useFilings({ 
     search: search || undefined,
     status: statusFilter !== 'all' ? statusFilter : undefined,
     type: typeFilter !== 'all' ? typeFilter : undefined,
+    excludeStatuses: excludedStatuses,
+    excludeTypes: excludedTypes,
     carrierId,
     limit: 50 
   });
@@ -112,40 +133,42 @@ export default function Filings() {
     value: type as Filing['primaryImpactType'],
     label: getFilingTaxonomyMeta(type).label,
   }));
-  const suggestedSearchTerms = [
-    'wind deductible',
-    'roof age',
-    'FORTIFIED discount',
-    'coverage exclusion',
-  ];
   const activeTypeLabel = typeFilter !== 'all' ? getFilingTaxonomyMeta(typeFilter).label : null;
-  const hasActiveFilters = Boolean(search || statusFilter !== 'all' || typeFilter !== 'all');
+  const hasDefaultTypeExclusionOnly =
+    excludedStatuses.length === 0 &&
+    excludedTypes.length === defaultExcludedTypes.length &&
+    defaultExcludedTypes.every((type) => excludedTypes.includes(type));
+  const hasActiveFilters = Boolean(
+    search ||
+    statusFilter !== 'all' ||
+    typeFilter !== 'all' ||
+    excludedStatuses.length > 0 ||
+    !hasDefaultTypeExclusionOnly
+  );
   const carrierSuggestions = useMemo(() => {
     if (!searchSuggestions) return [];
 
     const normalizedSearch = search.trim().toLowerCase();
     return searchSuggestions
       .filter((carrier) => !normalizedSearch || carrier.companyName.toLowerCase().includes(normalizedSearch))
-      .slice(0, 6);
+      .sort((a, b) => a.companyName.localeCompare(b.companyName));
   }, [search, searchSuggestions]);
-  const quickSearchSuggestions = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-    return suggestedSearchTerms
-      .filter((term) => !normalizedSearch || term.toLowerCase().includes(normalizedSearch))
-      .slice(0, 4);
-  }, [search]);
-  const showSearchSuggestions = isSearchFocused && (carrierSuggestions.length > 0 || quickSearchSuggestions.length > 0);
+  const showSearchSuggestions = isSearchFocused && carrierSuggestions.length > 0;
 
   const updateSearchParams = (next: {
     search?: string;
     status?: string;
     type?: Filing['primaryImpactType'] | 'all';
+    excludeStatuses?: string[];
+    excludeTypes?: Filing['primaryImpactType'][];
   }) => {
     const params = new URLSearchParams(searchParams);
 
     const nextSearch = next.search ?? search;
     const nextStatus = next.status ?? statusFilter;
     const nextType = next.type ?? typeFilter;
+    const nextExcludedStatuses = next.excludeStatuses ?? excludedStatuses;
+    const nextExcludedTypes = next.excludeTypes ?? excludedTypes;
 
     if (nextSearch) params.set('search', nextSearch);
     else params.delete('search');
@@ -156,6 +179,12 @@ export default function Filings() {
     if (nextType !== 'all') params.set('type', nextType);
     else params.delete('type');
 
+    if (nextExcludedStatuses.length > 0) params.set('excludeStatus', nextExcludedStatuses.join(','));
+    else params.delete('excludeStatus');
+
+    if (nextExcludedTypes.length > 0) params.set('excludeType', nextExcludedTypes.join(','));
+    else params.delete('excludeType');
+
     params.delete('filing');
     setSearchParams(params);
   };
@@ -164,11 +193,15 @@ export default function Filings() {
     setSearch('');
     setStatusFilter('all');
     setTypeFilter('all');
+    setExcludedStatuses([]);
+    setExcludedTypes(defaultExcludedTypes);
 
     const params = new URLSearchParams(searchParams);
     params.delete('search');
     params.delete('status');
     params.delete('type');
+    params.delete('excludeStatus');
+    params.set('excludeType', defaultExcludedTypes.join(','));
     params.delete('filing');
     setSearchParams(params);
   };
@@ -208,7 +241,7 @@ export default function Filings() {
         </div>
 
         {/* Filters */}
-        <div className="flex flex-wrap gap-4 mb-8">
+        <div className="flex flex-wrap gap-4 mb-6">
           <div className="flex-1 min-w-[280px] relative">
             <input
               type="text"
@@ -230,88 +263,155 @@ export default function Filings() {
             </span>
             {showSearchSuggestions && (
               <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-20 bg-white border border-[#e8e3dc] rounded-2xl shadow-lg overflow-hidden">
-                {carrierSuggestions.length > 0 && (
-                  <div className="p-3 border-b border-[#f5f1eb]">
-                    <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide mb-2">
-                      Carriers
-                    </div>
-                    <div className="space-y-1">
-                      {carrierSuggestions.map((carrier) => (
-                        <button
-                          key={carrier.carrierId}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            applySearchSuggestion(carrier.companyName);
-                          }}
-                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#f5f1eb] transition-colors"
-                        >
-                          <div className="font-medium text-sm text-[#2d2926]">{carrier.companyName}</div>
-                          <div className="text-xs text-[#2d2926]/45">
-                            {carrier.filingCountTotal || 0} filings tracked
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                <div className="p-3 border-b border-[#f5f1eb]">
+                  <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide mb-2">
+                    Carriers
                   </div>
-                )}
-                {quickSearchSuggestions.length > 0 && (
-                  <div className="p-3">
-                    <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide mb-2">
-                      Suggested searches
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {quickSearchSuggestions.map((term) => (
-                        <button
-                          key={term}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            applySearchSuggestion(term);
-                          }}
-                          className="px-3 py-2 rounded-full text-sm bg-[#f5f1eb] text-[#2d2926]/70 hover:bg-[#e8e3dc] transition-colors"
-                        >
-                          {term}
-                        </button>
-                      ))}
-                    </div>
+                  <div className="max-h-80 space-y-1 overflow-y-auto pr-1">
+                    {carrierSuggestions.map((carrier) => (
+                      <button
+                        key={carrier.carrierId}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySearchSuggestion(carrier.companyName);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#f5f1eb] transition-colors"
+                      >
+                        <div className="font-medium text-sm text-[#2d2926]">{carrier.companyName}</div>
+                        <div className="text-xs text-[#2d2926]/45">
+                          {carrier.filingCountTotal || 0} filings tracked
+                        </div>
+                      </button>
+                    ))}
                   </div>
-                )}
+                </div>
               </div>
             )}
           </div>
-          
-          <select 
-            value={statusFilter}
-            onChange={(e) => {
-              const nextStatus = e.target.value;
-              setStatusFilter(nextStatus);
-              updateSearchParams({ status: nextStatus });
-            }}
-            className="px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926]"
-          >
-            <option value="all">All Statuses</option>
-            <option value="Approved">Approved</option>
-            <option value="Pending">Pending</option>
-            <option value="Withdrawn">Withdrawn</option>
-          </select>
+        </div>
 
-          <select
-            value={typeFilter}
-            onChange={(e) => {
-              const nextType = e.target.value as Filing['primaryImpactType'] | 'all';
-              setTypeFilter(nextType);
-              updateSearchParams({ type: nextType });
-            }}
-            className="px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926]"
-          >
-            <option value="all">All Impact Types</option>
-            {typeOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+        <div className="mb-8 space-y-4">
+          <div>
+            <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-[0.16em] mb-3">
+              Status
+            </div>
+            <div className="flex flex-wrap gap-3">
+              {statusFilterOptions.map((option) => {
+                const isActive = statusFilter === option.value;
+                const isExcluded = excludedStatuses.includes(option.value);
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) {
+                        const nextExcludedStatuses = [...excludedStatuses.filter((value) => value !== option.value), option.value];
+                        setStatusFilter('all');
+                        setExcludedStatuses(nextExcludedStatuses);
+                        updateSearchParams({
+                          status: 'all',
+                          excludeStatuses: nextExcludedStatuses,
+                        });
+                        return;
+                      }
+
+                      if (isExcluded) {
+                        const nextExcludedStatuses = excludedStatuses.filter((value) => value !== option.value);
+                        setExcludedStatuses(nextExcludedStatuses);
+                        updateSearchParams({ status: 'all', excludeStatuses: nextExcludedStatuses });
+                        return;
+                      }
+
+                      setStatusFilter(option.value);
+                      if (excludedStatuses.includes(option.value)) {
+                        const nextExcludedStatuses = excludedStatuses.filter((value) => value !== option.value);
+                        setExcludedStatuses(nextExcludedStatuses);
+                        updateSearchParams({ status: option.value, excludeStatuses: nextExcludedStatuses });
+                        return;
+                      }
+                      updateSearchParams({ status: option.value });
+                    }}
+                    className={`rounded-full px-4 py-2 text-sm font-medium transition-all ${
+                      isActive
+                        ? 'bg-[#3d6b59] text-white shadow-sm shadow-[#3d6b59]/20'
+                        : isExcluded
+                          ? 'bg-[#9a6b3a] text-white shadow-sm shadow-[#9a6b3a]/20'
+                          : 'border border-[#e8e3dc] bg-white text-[#2d2926]/70 hover:border-[#3d6b59]/40 hover:text-[#2d2926]'
+                    }`}
+                  >
+                    {isExcluded ? 'Exclude: ' : ''}
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-[0.16em] mb-3">
+              Impact Type
+            </div>
+            <div className="flex flex-wrap gap-3">
+              {typeOptions.map((option) => {
+                const meta = getFilingTaxonomyMeta(option.value);
+                const isActive = typeFilter === option.value;
+                const isExcluded = excludedTypes.includes(option.value);
+                return (
+                  <div key={option.value} className="relative group">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isActive) {
+                          const nextExcludedTypes = [...excludedTypes.filter((value) => value !== option.value), option.value];
+                          setTypeFilter('all');
+                          setExcludedTypes(nextExcludedTypes);
+                          updateSearchParams({
+                            type: 'all',
+                            excludeTypes: nextExcludedTypes,
+                          });
+                          return;
+                        }
+
+                        if (isExcluded) {
+                          const nextExcludedTypes = excludedTypes.filter((value) => value !== option.value);
+                          setExcludedTypes(nextExcludedTypes);
+                          updateSearchParams({ type: 'all', excludeTypes: nextExcludedTypes });
+                          return;
+                        }
+
+                        setTypeFilter(option.value);
+                        if (excludedTypes.includes(option.value)) {
+                          const nextExcludedTypes = excludedTypes.filter((value) => value !== option.value);
+                          setExcludedTypes(nextExcludedTypes);
+                          updateSearchParams({ type: option.value, excludeTypes: nextExcludedTypes });
+                          return;
+                        }
+                        updateSearchParams({ type: option.value });
+                      }}
+                      className={`rounded-full px-4 py-2 text-sm font-medium transition-all ${
+                        isActive
+                          ? 'text-white shadow-sm'
+                          : isExcluded
+                            ? 'text-white shadow-sm shadow-[#9a6b3a]/20'
+                            : 'border border-[#e8e3dc] bg-white text-[#2d2926]/70 hover:border-[#c4a77d] hover:text-[#2d2926]'
+                      }`}
+                      style={isActive ? { backgroundColor: meta.color } : isExcluded ? { backgroundColor: '#9a6b3a' } : undefined}
+                    >
+                      <span className="mr-2">{meta.icon}</span>
+                      {isExcluded ? 'Exclude: ' : ''}
+                      {option.label}
+                    </button>
+                    {option.value === 'informational_or_unclear' && isExcluded && (
+                      <div className="pointer-events-none absolute left-1/2 top-[calc(100%+0.45rem)] z-20 hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-[#2d2926] px-3 py-1 text-[11px] font-medium text-white shadow-lg group-hover:block">
+                        Typically uninfortmative filings
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {hasActiveFilters && (
@@ -327,11 +427,21 @@ export default function Filings() {
                 Status: {statusFilter}
               </span>
             )}
+            {excludedStatuses.map((status) => (
+              <span key={status} className="px-3 py-1 rounded-full text-xs font-medium bg-[#9a6b3a]/10 text-[#9a6b3a]">
+                Excluding status: {status}
+              </span>
+            ))}
             {activeTypeLabel && (
               <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#3d6b59]/10 text-[#3d6b59]">
                 Impact: {activeTypeLabel}
               </span>
             )}
+            {(hasDefaultTypeExclusionOnly ? [] : excludedTypes).map((type) => (
+              <span key={type} className="px-3 py-1 rounded-full text-xs font-medium bg-[#9a6b3a]/10 text-[#9a6b3a]">
+                Excluding impact: {getFilingTaxonomyMeta(type).label}
+              </span>
+            ))}
             <button
               type="button"
               onClick={clearFilters}

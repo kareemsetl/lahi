@@ -5,10 +5,14 @@
  */
 
 import RateTrendChart from '../components/RateTrendChart';
-import { useTopCarriers, useMarketSummary } from '../api/hooks';
+import type { TimeRange } from '../components/RateTrendChart';
+import { useMonthlyTrends, useTopCarriers, useMarketSummary } from '../api/hooks';
 import { formatPercent, formatDate } from '../api/client';
+import { useMemo, useState } from 'react';
 
 export default function Trends() {
+  const [timeRange, setTimeRange] = useState<TimeRange>('since2020');
+  const { data: monthlyTrends } = useMonthlyTrends();
   const { data: topCarriers, isLoading: loadingCarriers } = useTopCarriers(10);
   const { data: marketSummary, isLoading: loadingMarket } = useMarketSummary();
 
@@ -20,6 +24,77 @@ export default function Trends() {
   const avgChange = marketSummary?.avgChange12moPct 
     ? parseFloat(marketSummary.avgChange12moPct) 
     : 0;
+
+  const filteredTrends = useMemo(() => {
+    if (!monthlyTrends) return [];
+
+    const now = new Date();
+    const cutoffDate = (() => {
+      switch (timeRange) {
+        case '1y':
+          return new Date(now.getFullYear() - 1, now.getMonth(), 1);
+        case '2y':
+          return new Date(now.getFullYear() - 2, now.getMonth(), 1);
+        case 'since2020':
+          return new Date(2020, 0, 1);
+        case '5y':
+          return new Date(now.getFullYear() - 5, now.getMonth(), 1);
+        case '10y':
+          return new Date(now.getFullYear() - 10, now.getMonth(), 1);
+        default:
+          return null;
+      }
+    })();
+
+    return cutoffDate
+      ? monthlyTrends.filter((trend) => new Date(trend.month) >= cutoffDate)
+      : monthlyTrends;
+  }, [monthlyTrends, timeRange]);
+
+  const rangeLabel = useMemo(() => {
+    switch (timeRange) {
+      case '1y':
+        return 'the last year';
+      case '2y':
+        return 'the last 2 years';
+      case 'since2020':
+        return 'the period since 2020';
+      case '5y':
+        return 'the last 5 years';
+      case '10y':
+        return 'the last 10 years';
+      default:
+        return 'the full filing history';
+    }
+  }, [timeRange]);
+
+  const trendInsight = useMemo(() => {
+    if (!filteredTrends.length) {
+      return {
+        totalFilings: 0,
+        avgRangeChange: 0,
+        pctIncreasing: 0,
+        strongestMonth: null as null | { month: string; avgApprovedChangePct: string | null; filingCount: number },
+      };
+    }
+
+    const avgRangeChange =
+      filteredTrends.reduce((sum, trend) => sum + parseFloat(trend.avgApprovedChangePct || '0'), 0) /
+      filteredTrends.length;
+
+    const totalFilings = filteredTrends.reduce((sum, trend) => sum + trend.filingCount, 0);
+    const strongestMonth = [...filteredTrends].sort(
+      (a, b) => parseFloat(b.avgApprovedChangePct || '0') - parseFloat(a.avgApprovedChangePct || '0')
+    )[0];
+    const latestTrend = filteredTrends[filteredTrends.length - 1];
+
+    return {
+      totalFilings,
+      avgRangeChange,
+      pctIncreasing: parseFloat(latestTrend?.pctIncreasing || '0'),
+      strongestMonth,
+    };
+  }, [filteredTrends]);
 
   return (
     <div className="px-6 py-12">
@@ -34,7 +109,7 @@ export default function Trends() {
         </div>
 
         {/* Main Chart */}
-        <RateTrendChart />
+        <RateTrendChart timeRange={timeRange} onTimeRangeChange={setTimeRange} />
 
         {/* Analysis Cards */}
         <div className="grid grid-cols-2 gap-6 mt-12">
@@ -52,27 +127,42 @@ export default function Trends() {
                   <li className="flex items-start gap-3">
                     <span className="w-2 h-2 rounded-full bg-[#e67e5a] mt-2 flex-shrink-0" />
                     <span>
-                      <strong>{highest.companyName}</strong> has the highest cumulative 
-                      increase at {formatPercent(highest.cumulativeSince2020Pct)} since 2020, 
-                      driven by {highest.filingCountTotal || 0} rate filings.
+                      Across <strong>{rangeLabel}</strong>, the chart includes{' '}
+                      <strong>{trendInsight.totalFilings.toLocaleString()}</strong> filings with an
+                      average monthly approved change of{' '}
+                      <strong>
+                        {trendInsight.avgRangeChange >= 0 ? '+' : ''}
+                        {trendInsight.avgRangeChange.toFixed(1)}%
+                      </strong>.
                     </span>
                   </li>
                 )}
                 <li className="flex items-start gap-3">
                   <span className="w-2 h-2 rounded-full bg-[#3d6b59] mt-2 flex-shrink-0" />
                   <span>
-                    The homeowners market average 12-month change is <strong>{avgChange >= 0 ? '+' : ''}{avgChange.toFixed(1)}%</strong>.
-                    {avgChange > 5 && ' Rate increases continue to outpace inflation.'}
-                    {avgChange <= 5 && avgChange > 0 && ' The market shows moderate upward pressure.'}
-                    {avgChange <= 0 && ' Rates have stabilized or decreased on average.'}
+                    {trendInsight.strongestMonth ? (
+                      <>
+                        The sharpest month in <strong>{rangeLabel}</strong> was{' '}
+                        <strong>{new Date(trendInsight.strongestMonth.month).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong>,
+                        when average approved change reached{' '}
+                        <strong>{trendInsight.strongestMonth.avgApprovedChangePct ? `${parseFloat(trendInsight.strongestMonth.avgApprovedChangePct) >= 0 ? '+' : ''}${parseFloat(trendInsight.strongestMonth.avgApprovedChangePct).toFixed(1)}%` : '0.0%'}</strong>{' '}
+                        across <strong>{trendInsight.strongestMonth.filingCount}</strong> filings.
+                      </>
+                    ) : (
+                      <>
+                        The homeowners market average 12-month change is <strong>{avgChange >= 0 ? '+' : ''}{avgChange.toFixed(1)}%</strong>.
+                      </>
+                    )}
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="w-2 h-2 rounded-full bg-[#c4a77d] mt-2 flex-shrink-0" />
                   <span>
-                    <strong>{marketSummary?.activeCarriers12mo || 0}</strong> carriers filed homeowners-related
-                    activity in the past 12 months, with <strong>{marketSummary?.increases12mo || 0}</strong> approved increases
-                    and <strong>{marketSummary?.decreases12mo || 0}</strong> approved decreases.
+                    In the latest month shown for <strong>{rangeLabel}</strong>, about{' '}
+                    <strong>{trendInsight.pctIncreasing.toFixed(0)}%</strong> of surfaced filings were increases.
+                    {timeRange === '1y' || timeRange === '2y'
+                      ? ' That makes this view useful for spotting recent pressure building in renewals.'
+                      : ' That longer lens helps separate short-term spikes from the broader Louisiana rate cycle.'}
                   </span>
                 </li>
               </ul>

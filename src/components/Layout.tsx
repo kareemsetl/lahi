@@ -16,7 +16,6 @@ export default function Layout({ children }: LayoutProps) {
     { to: '/classifications', label: 'Classifications' },
     { to: '/carriers', label: 'Carriers' },
     { to: '/parishes', label: 'Parishes' },
-    { to: '/trends', label: 'Trends' },
     { to: '/compare', label: 'Compare' },
     { to: '/about', label: 'About' },
   ];

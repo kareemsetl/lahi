@@ -35,11 +35,40 @@ function CarrierSelector({
 }) {
   const [search, setSearch] = useState('');
   const [results, setResults] = useState<CarrierMetrics[]>([]);
+  const [defaultSuggestions, setDefaultSuggestions] = useState<CarrierMetrics[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [isFocused, setIsFocused] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!isFocused || defaultSuggestions.length > 0 || selectedIds.length >= 5) {
+      return undefined;
+    }
+
+    setIsSearching(true);
+    getCarriers({ limit: 8 })
+      .then((carriers) => {
+        if (cancelled) return;
+        setDefaultSuggestions(carriers);
+      })
+      .catch((err) => {
+        console.error('Failed to load suggestions:', err);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsSearching(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [defaultSuggestions.length, isFocused, selectedIds.length]);
 
   useEffect(() => {
     if (search.length < 2) {
-      setResults([]);
+      setResults(defaultSuggestions.filter(c => !selectedIds.includes(c.carrierId)));
       return;
     }
 
@@ -57,13 +86,16 @@ function CarrierSelector({
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [search, selectedIds]);
+  }, [defaultSuggestions, search, selectedIds]);
 
   const handleSelect = (carrier: CarrierMetrics) => {
     onSelect(carrier);
     setSearch('');
-    setResults([]);
+    setResults(defaultSuggestions.filter(c => c.carrierId !== carrier.carrierId && !selectedIds.includes(c.carrierId)));
+    setIsFocused(false);
   };
+
+  const showResults = isFocused && results.length > 0 && selectedIds.length < 5;
 
   return (
     <div className="relative">
@@ -77,6 +109,10 @@ function CarrierSelector({
         <input
           type="text"
           value={search}
+          onFocus={() => setIsFocused(true)}
+          onBlur={() => {
+            window.setTimeout(() => setIsFocused(false), 120);
+          }}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={selectedIds.length >= 5 ? "Maximum 5 carriers" : "Search carriers to compare..."}
           disabled={selectedIds.length >= 5}
@@ -90,12 +126,19 @@ function CarrierSelector({
       </div>
 
       {/* Search results dropdown */}
-      {results.length > 0 && (
+      {showResults && (
         <div className="absolute z-10 w-full mt-2 bg-white rounded-xl border border-[#e8e3dc] shadow-lg overflow-hidden">
+          <div className="px-4 pt-3 pb-2 text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide border-b border-[#f5f1eb]">
+            {search.length >= 2 ? 'Matching carriers' : 'Suggested carriers'}
+          </div>
           {results.map(carrier => (
             <button
               key={carrier.carrierId}
-              onClick={() => handleSelect(carrier)}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleSelect(carrier);
+              }}
               className="w-full px-4 py-3 text-left hover:bg-[#f5f1eb] transition-colors flex justify-between items-center"
             >
               <span className="font-medium">{carrier.companyName}</span>

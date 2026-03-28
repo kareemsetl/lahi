@@ -4,7 +4,7 @@
  */
 
 import { useState, useMemo } from 'react';
-import { useMonthlyTrends, useTopCarriers } from '../api/hooks';
+import { useMonthlyTrends } from '../api/hooks';
 import {
   XAxis,
   YAxis,
@@ -16,21 +16,25 @@ import {
   AreaChart,
 } from 'recharts';
 
-type TimeRange = 'all' | '10y' | '5y' | 'since2020' | '2y' | '1y';
+export type TimeRange = 'all' | '10y' | '5y' | 'since2020' | '2y' | '1y';
 
 interface RateTrendChartProps {
   title?: string;
   showControls?: boolean;
+  timeRange?: TimeRange;
+  onTimeRangeChange?: (timeRange: TimeRange) => void;
 }
 
 export default function RateTrendChart({ 
   title = 'Filing Volume & Average Rate Impact',
-  showControls = true 
+  showControls = true,
+  timeRange,
+  onTimeRangeChange,
 }: RateTrendChartProps) {
-  const [timeRange, setTimeRange] = useState<TimeRange>('since2020');
+  const [internalTimeRange, setInternalTimeRange] = useState<TimeRange>('since2020');
+  const activeTimeRange = timeRange ?? internalTimeRange;
   
   const { data: monthlyTrends, isLoading: loadingTrends } = useMonthlyTrends();
-  const { data: topCarriers, isLoading: loadingCarriers } = useTopCarriers(5);
 
   // Transform data for chart
   const chartData = useMemo(() => {
@@ -41,7 +45,7 @@ export default function RateTrendChart({
     const now = new Date();
     
     const cutoffDate = (() => {
-      switch (timeRange) {
+      switch (activeTimeRange) {
         case '1y':
           return new Date(now.getFullYear() - 1, now.getMonth(), 1);
         case '2y':
@@ -63,7 +67,7 @@ export default function RateTrendChart({
     
     // Calculate cumulative filing activity and average change
     let cumulativeFilings = 0;
-    let cumulativeChange = 0;
+      let cumulativeChange = 0;
     
     return filtered.map(m => {
       cumulativeFilings += m.filingCount;
@@ -77,42 +81,33 @@ export default function RateTrendChart({
         avgChange: avgChange,
         filingCount: m.filingCount,
         cumulativeFilings,
+        cumulativeChange,
         increaseCount: m.increaseCount,
         decreaseCount: m.decreaseCount,
         pctIncreasing: m.pctIncreasing ? parseFloat(m.pctIncreasing) : 0,
       };
     });
-  }, [monthlyTrends, timeRange]);
+  }, [monthlyTrends, activeTimeRange]);
 
   // Calculate summary stats
   const stats = useMemo(() => {
-    if (!monthlyTrends || !topCarriers) return null;
-    
-    const totalFilings = monthlyTrends.reduce((sum, m) => sum + m.filingCount, 0);
-    const avgChanges = monthlyTrends
-      .filter(m => m.avgApprovedChangePct)
-      .map(m => parseFloat(m.avgApprovedChangePct!));
-    const overallAvg = avgChanges.length > 0 
-      ? avgChanges.reduce((a, b) => a + b, 0) / avgChanges.length 
-      : 0;
-    
-    const highestCarrier = topCarriers[0];
-    const lowestCarrier = topCarriers[topCarriers.length - 1];
-    
+    if (chartData.length === 0) return null;
+
+    const totalFilings = chartData.reduce((sum, point) => sum + point.filingCount, 0);
+    const avgMonthlyChange =
+      chartData.reduce((sum, point) => sum + point.avgChange, 0) / chartData.length;
+    const peakCumulative = Math.max(...chartData.map((point) => point.cumulativeChange));
+    const latestCumulative = chartData[chartData.length - 1]?.cumulativeChange ?? 0;
+
     return {
-      highest: highestCarrier?.cumulativeSince2020Pct 
-        ? parseFloat(highestCarrier.cumulativeSince2020Pct) 
-        : 0,
-      average: overallAvg,
-      lowest: lowestCarrier?.cumulativeSince2020Pct 
-        ? parseFloat(lowestCarrier.cumulativeSince2020Pct) 
-        : 0,
-      totalCarriers: topCarriers.length,
+      peakCumulative,
+      average: avgMonthlyChange,
+      latestCumulative,
       totalFilings,
     };
-  }, [monthlyTrends, topCarriers]);
+  }, [chartData]);
 
-  const isLoading = loadingTrends || loadingCarriers;
+  const isLoading = loadingTrends;
 
   if (isLoading) {
     return (
@@ -136,8 +131,12 @@ export default function RateTrendChart({
         {showControls && (
           <div className="flex gap-2">
             <select
-              value={timeRange}
-              onChange={(e) => setTimeRange(e.target.value as TimeRange)}
+              value={activeTimeRange}
+              onChange={(e) => {
+                const nextRange = e.target.value as TimeRange;
+                setInternalTimeRange(nextRange);
+                onTimeRangeChange?.(nextRange);
+              }}
               className="px-4 py-2 rounded-lg border border-[#e8e3dc] text-sm bg-white text-[#2d2926]"
             >
               <option value="1y">Last Year</option>
@@ -221,16 +220,16 @@ export default function RateTrendChart({
       {stats && (
         <div className="mt-8 pt-6 border-t border-[#e8e3dc] grid grid-cols-4 gap-4">
           <div className="text-center">
-            <div className="text-2xl font-bold text-[#e67e5a]">+{stats.highest.toFixed(1)}%</div>
-            <div className="text-sm text-[#2d2926]/50">Highest cumulative</div>
+            <div className="text-2xl font-bold text-[#e67e5a]">{stats.peakCumulative >= 0 ? '+' : ''}{stats.peakCumulative.toFixed(1)}%</div>
+            <div className="text-sm text-[#2d2926]/50">Peak cumulative</div>
           </div>
           <div className="text-center">
-            <div className="text-2xl font-bold text-[#3d6b59]">+{stats.average.toFixed(1)}%</div>
+            <div className="text-2xl font-bold text-[#3d6b59]">{stats.average >= 0 ? '+' : ''}{stats.average.toFixed(1)}%</div>
             <div className="text-sm text-[#2d2926]/50">Avg monthly change</div>
           </div>
           <div className="text-center">
-            <div className="text-2xl font-bold text-[#c4a77d]">+{stats.lowest.toFixed(1)}%</div>
-            <div className="text-sm text-[#2d2926]/50">5th-highest shown</div>
+            <div className="text-2xl font-bold text-[#c4a77d]">{stats.latestCumulative >= 0 ? '+' : ''}{stats.latestCumulative.toFixed(1)}%</div>
+            <div className="text-sm text-[#2d2926]/50">End of range</div>
           </div>
           <div className="text-center">
             <div className="text-2xl font-bold text-[#2d2926]">{stats.totalFilings.toLocaleString()}</div>

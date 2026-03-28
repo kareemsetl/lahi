@@ -17,7 +17,7 @@ import {
   stgFilings,
   classificationSummary,
 } from './db/schema';
-import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, not, or, sql, type SQL } from 'drizzle-orm';
 
 const app = express();
 const PORT = process.env.API_PORT || 3001;
@@ -247,8 +247,26 @@ app.get('/api/carriers/:id', async (req, res) => {
         eq(carrierProductCumulativeMetrics.asOfDate, latestAsOfDate)
       ));
 
+    const latestChangedFiling = await db
+      .select({
+        lastChangedDate: stgFilings.dateReceived,
+        lastChangedPct: sql<string | null>`COALESCE(${stgFilings.finalChangePct}, ${stgFilings.requestedChangePct})`,
+      })
+      .from(stgFilings)
+      .where(and(
+        eq(stgFilings.carrierId, carrierId),
+        or(
+          sql`${stgFilings.finalChangePct} IS NOT NULL AND ${stgFilings.finalChangePct} <> 0`,
+          sql`${stgFilings.requestedChangePct} IS NOT NULL AND ${stgFilings.requestedChangePct} <> 0`
+        )
+      ))
+      .orderBy(desc(stgFilings.dateReceived))
+      .limit(1);
+
     res.json({
       ...carrier[0],
+      lastChangedDate: latestChangedFiling[0]?.lastChangedDate ?? null,
+      lastChangedPct: latestChangedFiling[0]?.lastChangedPct ?? null,
       products
     });
   } catch (error) {
@@ -404,6 +422,14 @@ app.get('/api/filings', async (req, res) => {
     const status = req.query.status as string | undefined;
     const carrierId = req.query.carrierId as string | undefined;
     const impactType = (req.query.type as string | undefined) || (req.query.impactType as string | undefined);
+    const excludedStatuses = ((req.query.excludeStatus as string | undefined) ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const excludedTypes = ((req.query.excludeType as string | undefined) ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
     const limit = parseInt(req.query.limit as string) || 50;
     const offset = parseInt(req.query.offset as string) || 0;
 
@@ -428,6 +454,9 @@ app.get('/api/filings', async (req, res) => {
     if (status && status !== 'all') {
       conditions.push(ilike(stgFilings.filingStatus, `%${status}%`));
     }
+    excludedStatuses.forEach((excludedStatus) => {
+      conditions.push(not(ilike(stgFilings.filingStatus, `%${excludedStatus}%`)));
+    });
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -469,14 +498,22 @@ app.get('/api/filings', async (req, res) => {
     let total;
     let hasMore;
 
-    if (impactType) {
+    if (impactType || excludedTypes.length > 0) {
       const allRows = await baseQuery;
       const filteredRows = allRows
         .map((filing) => ({
           ...filing,
           ...analyzeFilingImpact(filing),
         }))
-        .filter((filing) => filing.primaryImpactType === impactType);
+        .filter((filing) => {
+          if (impactType && filing.primaryImpactType !== impactType) {
+            return false;
+          }
+          if (excludedTypes.includes(filing.primaryImpactType)) {
+            return false;
+          }
+          return true;
+        });
 
       total = filteredRows.length;
       enrichedRows = filteredRows.slice(offset, offset + limit);

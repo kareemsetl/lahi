@@ -60,6 +60,8 @@ export function useFilings(options?: {
   search?: string; 
   status?: string; 
   type?: Exclude<api.Filing['primaryImpactType'], 'flat'>;
+  excludeStatuses?: string[];
+  excludeTypes?: Exclude<api.Filing['primaryImpactType'], 'flat'>[];
   carrierId?: api.CarrierId;
   limit?: number;
 }) {

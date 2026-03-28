@@ -4,7 +4,7 @@
  */
 
 import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useCarriers } from '../api/hooks';
 import { formatPercent, formatDate, parsePercent } from '../api/client';
 
@@ -24,6 +24,7 @@ function SortIcon({ field, currentField, currentOrder }: {
 }
 
 export default function Carriers() {
+  const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [sortField, setSortField] = useState<SortField>('cumulative');
@@ -278,7 +279,16 @@ export default function Carriers() {
                   return (
                     <tr 
                       key={carrier.carrierId} 
-                      className="border-t border-[#e8e3dc] hover:bg-[#faf8f5] cursor-pointer transition-colors"
+                      role="link"
+                      tabIndex={0}
+                      onClick={() => navigate(`/carriers/${carrier.carrierId}`)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          navigate(`/carriers/${carrier.carrierId}`);
+                        }
+                      }}
+                      className="border-t border-[#e8e3dc] hover:bg-[#faf8f5] cursor-pointer transition-colors focus:outline-none focus:bg-[#faf8f5]"
                     >
                       <td className="px-8 py-5">
                         <div className="flex items-center gap-4">
@@ -304,12 +314,9 @@ export default function Carriers() {
                         {formatDate(carrier.lastFilingDate)}
                       </td>
                       <td className="text-right px-8 py-5">
-                        <Link 
-                          to={`/carriers/${carrier.carrierId}`}
-                          className="text-[#3d6b59] hover:underline text-sm"
-                        >
+                        <span className="text-[#3d6b59] text-sm">
                           Details →
-                        </Link>
+                        </span>
                       </td>
                     </tr>
                   );
