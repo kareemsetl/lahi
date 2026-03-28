@@ -13,19 +13,12 @@ CREATE SCHEMA IF NOT EXISTS silver;
 -- Gold: aggregated/derived metrics
 CREATE SCHEMA IF NOT EXISTS gold;
 
--- Legacy schemas (kept for compatibility)
-CREATE SCHEMA IF NOT EXISTS landing;
-CREATE SCHEMA IF NOT EXISTS staging;
-CREATE SCHEMA IF NOT EXISTS warehouse;
 
 -- Grant permissions
 GRANT ALL PRIVILEGES ON DATABASE lahi_db TO airflow;
 GRANT ALL PRIVILEGES ON SCHEMA bronze TO airflow;
 GRANT ALL PRIVILEGES ON SCHEMA silver TO airflow;
 GRANT ALL PRIVILEGES ON SCHEMA gold TO airflow;
-GRANT ALL PRIVILEGES ON SCHEMA landing TO airflow;
-GRANT ALL PRIVILEGES ON SCHEMA staging TO airflow;
-GRANT ALL PRIVILEGES ON SCHEMA warehouse TO airflow;
 
 -- ============================================
 -- BRONZE LAYER: Raw ingestion tracking
@@ -81,6 +74,7 @@ CREATE TABLE IF NOT EXISTS silver.stg_filings (
     final_impact_dollars NUMERIC(14,2),
     policyholders_affected INTEGER,
     filing_status TEXT,
+    source_file TEXT,
     source_url TEXT,
     source_hash TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -106,6 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_filings_company_name ON silver.stg_filings(compan
 CREATE INDEX IF NOT EXISTS idx_filings_action_date ON silver.stg_filings(action_date);
 CREATE INDEX IF NOT EXISTS idx_filings_status ON silver.stg_filings(filing_status);
 CREATE INDEX IF NOT EXISTS idx_filings_carrier_id ON silver.stg_filings(carrier_id);
+CREATE INDEX IF NOT EXISTS idx_filings_source_file ON silver.stg_filings(source_file);
 
 -- ============================================
 -- GOLD LAYER: Materialized views for analytics

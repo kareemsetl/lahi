@@ -108,6 +108,14 @@ def load_to_silver(**context):
     hook = PostgresHook(postgres_conn_id="lahi_postgres")
     conn = hook.get_conn()
     cursor = conn.cursor()
+
+    # Older environments were created without source_file on stg_filings.
+    # Add it lazily so each upserted filing can be traced back to its CSV.
+    cursor.execute("""
+        ALTER TABLE silver.stg_filings
+        ADD COLUMN IF NOT EXISTS source_file TEXT
+    """)
+    conn.commit()
     
     total_inserted = 0
     
@@ -173,9 +181,17 @@ def load_to_silver(**context):
                 description = row['description'] if pd.notna(row.get('description')) else None
                 product_line = extract_product_line(description)
                 
-                # Generate a filing number from company + date + hash of description
+                # Generate a stable synthetic filing key.
+                # Including date prevents recurring yearly program names from overwriting
+                # older filings for the same carrier.
                 import hashlib
-                desc_hash = hashlib.md5((description or '').encode()).hexdigest()[:16]
+                timestamp_part = (
+                    row['date_received'].isoformat()
+                    if pd.notna(row['date_received'])
+                    else 'unknown-datetime'
+                )
+                filing_key = f"{row['company_name']}|{timestamp_part}|{description or ''}"
+                desc_hash = hashlib.md5(filing_key.encode()).hexdigest()[:16]
                 filing_number = desc_hash
                 
                 cursor.execute("""
@@ -184,8 +200,8 @@ def load_to_silver(**context):
                         requested_change_pct, final_change_pct, 
                         requested_impact_dollars, final_impact_dollars,
                         policyholders_affected, effective_date_new, effective_date_renewal,
-                        filing_status, product_line
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        filing_status, product_line, source_file
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (filing_number, company_name) DO UPDATE SET
                         requested_change_pct = EXCLUDED.requested_change_pct,
                         final_change_pct = EXCLUDED.final_change_pct,
@@ -194,6 +210,7 @@ def load_to_silver(**context):
                         policyholders_affected = EXCLUDED.policyholders_affected,
                         filing_status = EXCLUDED.filing_status,
                         product_line = EXCLUDED.product_line,
+                        source_file = EXCLUDED.source_file,
                         updated_at = NOW()
                 """, (
                     filing_number,
@@ -209,7 +226,8 @@ def load_to_silver(**context):
                     row['effective_date_new'],
                     row['effective_date_renewal'],
                     row['filing_status'] if pd.notna(row.get('filing_status')) else None,
-                    product_line
+                    product_line,
+                    filename,
                 ))
                 rows_inserted += 1
             except Exception as e:

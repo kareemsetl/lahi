@@ -27,6 +27,16 @@ default_args = {
 }
 
 
+APPROVED_OR_UNSPECIFIED_STATUS_SQL = """
+(
+    filing_status LIKE 'Approved%%'
+    OR filing_status IS NULL
+    OR filing_status = ''
+    OR filing_status = 'NaN'
+)
+"""
+
+
 def compute_carrier_product_cumulative(**context):
     """
     Compute cumulative rate changes per carrier AND product line.
@@ -42,12 +52,13 @@ def compute_carrier_product_cumulative(**context):
     print("Computing carrier+product cumulative metrics...")
     
     # Get all carrier+product combinations with filings
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT DISTINCT c.carrier_id, c.name, f.product_line
         FROM silver.stg_carriers c
         JOIN silver.stg_filings f ON c.carrier_id = f.carrier_id
         WHERE f.final_change_pct IS NOT NULL
           AND f.product_line IS NOT NULL
+          AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
     """)
     combinations = cursor.fetchall()
     print(f"Processing {len(combinations)} carrier+product combinations...")
@@ -58,7 +69,7 @@ def compute_carrier_product_cumulative(**context):
             cid = str(carrier_id)
             
             # Compute cumulative since 2020
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0)
                 FROM silver.stg_filings
@@ -66,13 +77,13 @@ def compute_carrier_product_cumulative(**context):
                   AND product_line = %s
                   AND final_change_pct IS NOT NULL
                   AND date_received >= '2020-01-01'
-                  AND (filing_status LIKE 'Approved%%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
+                  AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
             """, (cid, product_line))
             result = cursor.fetchone()
             cum_2020 = float(result[0]) if result and result[0] is not None else 0.0
         
             # Compute cumulative 12 months
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0)
                 FROM silver.stg_filings
@@ -80,13 +91,13 @@ def compute_carrier_product_cumulative(**context):
                   AND product_line = %s
                   AND final_change_pct IS NOT NULL
                   AND date_received >= NOW() - INTERVAL '12 months'
-                  AND (filing_status LIKE 'Approved%%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
+                  AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
             """, (cid, product_line))
             result = cursor.fetchone()
             cum_12mo = float(result[0]) if result and result[0] is not None else 0.0
             
             # Compute cumulative 24 months
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0)
                 FROM silver.stg_filings
@@ -94,13 +105,13 @@ def compute_carrier_product_cumulative(**context):
                   AND product_line = %s
                   AND final_change_pct IS NOT NULL
                   AND date_received >= NOW() - INTERVAL '24 months'
-                  AND (filing_status LIKE 'Approved%%' OR filing_status IS NULL OR filing_status = '' OR filing_status = 'NaN')
+                  AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
             """, (cid, product_line))
             result = cursor.fetchone()
             cum_24mo = float(result[0]) if result and result[0] is not None else 0.0
             
             # Get filing counts for this carrier+product
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT 
                     COUNT(*) as total,
                     COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '12 months') as cnt_12mo,
@@ -108,9 +119,13 @@ def compute_carrier_product_cumulative(**context):
                     MAX(date_received)::date as last_filing,
                     (SELECT final_change_pct FROM silver.stg_filings 
                      WHERE carrier_id = %s::uuid AND product_line = %s AND final_change_pct IS NOT NULL 
+                       AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
                      ORDER BY date_received DESC LIMIT 1) as last_pct
                 FROM silver.stg_filings
-                WHERE carrier_id = %s::uuid AND product_line = %s AND final_change_pct IS NOT NULL
+                WHERE carrier_id = %s::uuid
+                  AND product_line = %s
+                  AND final_change_pct IS NOT NULL
+                  AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
             """, (cid, product_line, cid, product_line))
             stats = cursor.fetchone()
             
@@ -187,7 +202,7 @@ def compute_statewide_summary(**context):
     hook = PostgresHook(postgres_conn_id="lahi_postgres")
     
     # Insert/update statewide summary for Homeowners
-    hook.run("""
+    hook.run(f"""
         INSERT INTO gold.statewide_summary (
             state, as_of_date,
             total_carriers, active_carriers_12mo,
@@ -206,19 +221,21 @@ def compute_statewide_summary(**context):
              WHERE product_line = 'Homeowners'),
             (SELECT COUNT(*) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
-               AND final_change_pct IS NOT NULL
                AND product_line = 'Homeowners'),
             (SELECT ROUND(AVG(final_change_pct)::numeric, 2) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
                AND final_change_pct IS NOT NULL
+               AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
                AND product_line = 'Homeowners'),
             (SELECT COUNT(*) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
                AND final_change_pct > 0
+               AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
                AND product_line = 'Homeowners'),
             (SELECT COUNT(*) FROM silver.stg_filings 
              WHERE date_received >= NOW() - INTERVAL '12 months' 
                AND final_change_pct < 0
+               AND {APPROVED_OR_UNSPECIFIED_STATUS_SQL}
                AND product_line = 'Homeowners')
         ON CONFLICT (state, as_of_date) DO UPDATE SET
             total_carriers = EXCLUDED.total_carriers,
@@ -307,12 +324,13 @@ def print_top_movers(**context):
     """)
     
     if summary:
+        avg_change = float(summary[2]) if summary[2] is not None else 0.0
         print("\n" + "=" * 70)
         print("STATEWIDE SUMMARY - Homeowners (12 months)")
         print("=" * 70)
         print(f"  Carriers with filings: {summary[0]}")
         print(f"  Filings (12mo):        {summary[1]}")
-        print(f"  Avg change:            {summary[2]:+.1f}%")
+        print(f"  Avg change:            {avg_change:+.1f}%")
         print(f"  Increases:             {summary[3]}")
         print(f"  Decreases:             {summary[4]}")
 
