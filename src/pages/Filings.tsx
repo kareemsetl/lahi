@@ -3,9 +3,12 @@
  * Powered by real data from API
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useFilings } from '../api/hooks';
+import { useCarriers, useFilings } from '../api/hooks';
+import type { Filing } from '../api/client';
+import { FilingDetailSheet } from '../components/FilingDetailSheet';
+import { filingImpactFilterTypes, getFilingTaxonomyMeta, impactBadgeStyles } from '../lib/filingTaxonomy';
 
 // Status badge colors
 const statusColors: Record<string, string> = {
@@ -21,14 +24,20 @@ const statusColors: Record<string, string> = {
 };
 
 export default function Filings() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>(searchParams.get('status') || 'all');
+  const [typeFilter, setTypeFilter] = useState<Filing['primaryImpactType'] | 'all'>(
+    (searchParams.get('type') as Filing['primaryImpactType'] | null) || 'all'
+  );
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
   const carrierId = searchParams.get('carrierId') || undefined;
+  const { data: searchSuggestions } = useCarriers({ limit: 6 });
 
   const { data, isLoading, error } = useFilings({ 
     search: search || undefined,
     status: statusFilter !== 'all' ? statusFilter : undefined,
+    type: typeFilter !== 'all' ? typeFilter : undefined,
     carrierId,
     limit: 50 
   });
@@ -50,11 +59,19 @@ export default function Filings() {
   };
 
   // Derive filing type label from filing_type or line_of_business
-  const getFilingTypeLabel = (filing: NonNullable<typeof data>['filings'][0]) => {
+  const getFilingTypeLabel = (filing: Filing) => {
     if (filing.filingType) return filing.filingType;
     if (filing.productLine) return filing.productLine;
     if (filing.lineOfBusiness) return filing.lineOfBusiness;
     return 'Rate Filing';
+  };
+
+  const getImpactTone = (filing: Filing) => {
+    const taxonomyMeta = getFilingTaxonomyMeta(filing.primaryImpactType);
+    if (filing.isShadowIncrease && filing.primaryImpactType === 'informational_or_unclear') {
+      return 'border-[#c4a77d]/20 bg-[#fffcf7]';
+    }
+    return taxonomyMeta.toneClass;
   };
 
   if (error) {
@@ -74,6 +91,11 @@ export default function Filings() {
   const filings = data?.filings || [];
   const totalCount = data?.total || 0;
   const sourceFile = filings[0]?.sourceFile || null;
+  const selectedFilingId = searchParams.get('filing');
+  const selectedFiling = useMemo(
+    () => filings.find((filing) => String(filing.id) === selectedFilingId) ?? null,
+    [filings, selectedFilingId]
+  );
 
   const formatSourceSnapshot = (filename: string | null) => {
     if (!filename) return 'Current dataset snapshot';
@@ -86,18 +108,87 @@ export default function Filings() {
       year: 'numeric',
     });
   };
+  const typeOptions = filingImpactFilterTypes.map((type) => ({
+    value: type as Filing['primaryImpactType'],
+    label: getFilingTaxonomyMeta(type).label,
+  }));
+  const suggestedSearchTerms = [
+    'wind deductible',
+    'roof age',
+    'FORTIFIED discount',
+    'coverage exclusion',
+  ];
+  const activeTypeLabel = typeFilter !== 'all' ? getFilingTaxonomyMeta(typeFilter).label : null;
+  const hasActiveFilters = Boolean(search || statusFilter !== 'all' || typeFilter !== 'all');
+  const carrierSuggestions = useMemo(() => {
+    if (!searchSuggestions) return [];
 
-  // Calculate stats from visible filings
-  const stats = {
-    shown: filings.length,
-    withChanges: filings.filter(f => f.finalChangePct).length,
-    pending: filings.filter(f => f.filingStatus?.includes('Pending')).length,
-    avgChange: (() => {
-      const withPct = filings.filter(f => f.finalChangePct);
-      if (!withPct.length) return null;
-      const sum = withPct.reduce((acc, f) => acc + parseFloat(f.finalChangePct!), 0);
-      return (sum / withPct.length).toFixed(1);
-    })(),
+    const normalizedSearch = search.trim().toLowerCase();
+    return searchSuggestions
+      .filter((carrier) => !normalizedSearch || carrier.companyName.toLowerCase().includes(normalizedSearch))
+      .slice(0, 6);
+  }, [search, searchSuggestions]);
+  const quickSearchSuggestions = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+    return suggestedSearchTerms
+      .filter((term) => !normalizedSearch || term.toLowerCase().includes(normalizedSearch))
+      .slice(0, 4);
+  }, [search]);
+  const showSearchSuggestions = isSearchFocused && (carrierSuggestions.length > 0 || quickSearchSuggestions.length > 0);
+
+  const updateSearchParams = (next: {
+    search?: string;
+    status?: string;
+    type?: Filing['primaryImpactType'] | 'all';
+  }) => {
+    const params = new URLSearchParams(searchParams);
+
+    const nextSearch = next.search ?? search;
+    const nextStatus = next.status ?? statusFilter;
+    const nextType = next.type ?? typeFilter;
+
+    if (nextSearch) params.set('search', nextSearch);
+    else params.delete('search');
+
+    if (nextStatus !== 'all') params.set('status', nextStatus);
+    else params.delete('status');
+
+    if (nextType !== 'all') params.set('type', nextType);
+    else params.delete('type');
+
+    params.delete('filing');
+    setSearchParams(params);
+  };
+
+  const clearFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setTypeFilter('all');
+
+    const params = new URLSearchParams(searchParams);
+    params.delete('search');
+    params.delete('status');
+    params.delete('type');
+    params.delete('filing');
+    setSearchParams(params);
+  };
+
+  const applySearchSuggestion = (value: string) => {
+    setSearch(value);
+    updateSearchParams({ search: value });
+    setIsSearchFocused(false);
+  };
+
+  const openFilingDetail = (filingId: number) => {
+    const params = new URLSearchParams(searchParams);
+    params.set('filing', String(filingId));
+    setSearchParams(params);
+  };
+
+  const closeFilingDetail = () => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('filing');
+    setSearchParams(params);
   };
 
   return (
@@ -109,10 +200,10 @@ export default function Filings() {
             <span className="w-2 h-2 rounded-full bg-[#3d6b59]" />
             Snapshot: {formatSourceSnapshot(sourceFile)} • {totalCount.toLocaleString()} filings
           </div>
-          <h1 className="text-4xl font-semibold mb-4">Rate Filings</h1>
+          <h1 className="text-4xl font-semibold mb-4">Homeowners Filing Feed</h1>
           <p className="text-[#2d2926]/60 text-lg max-w-2xl">
-            Browse the latest parsed Louisiana Department of Insurance snapshot, including
-            rate changes, rule updates, and form revisions.
+            Browse filings in plain English so you can quickly see whether a carrier change looks
+            like a price move, deductible change, coverage restriction, or something to monitor.
           </p>
         </div>
 
@@ -123,17 +214,80 @@ export default function Filings() {
               type="text"
               placeholder="Search by carrier or description..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onFocus={() => setIsSearchFocused(true)}
+              onBlur={() => {
+                window.setTimeout(() => setIsSearchFocused(false), 120);
+              }}
+              onChange={(e) => {
+                const nextSearch = e.target.value;
+                setSearch(nextSearch);
+                updateSearchParams({ search: nextSearch });
+              }}
               className="w-full px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926] placeholder-[#2d2926]/40 focus:outline-none focus:border-[#3d6b59] focus:ring-2 focus:ring-[#3d6b59]/10"
             />
             <span className="absolute right-6 top-1/2 -translate-y-1/2 text-[#2d2926]/30">
               🔍
             </span>
+            {showSearchSuggestions && (
+              <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-20 bg-white border border-[#e8e3dc] rounded-2xl shadow-lg overflow-hidden">
+                {carrierSuggestions.length > 0 && (
+                  <div className="p-3 border-b border-[#f5f1eb]">
+                    <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide mb-2">
+                      Carriers
+                    </div>
+                    <div className="space-y-1">
+                      {carrierSuggestions.map((carrier) => (
+                        <button
+                          key={carrier.carrierId}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            applySearchSuggestion(carrier.companyName);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#f5f1eb] transition-colors"
+                        >
+                          <div className="font-medium text-sm text-[#2d2926]">{carrier.companyName}</div>
+                          <div className="text-xs text-[#2d2926]/45">
+                            {carrier.filingCountTotal || 0} filings tracked
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {quickSearchSuggestions.length > 0 && (
+                  <div className="p-3">
+                    <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide mb-2">
+                      Suggested searches
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {quickSearchSuggestions.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            applySearchSuggestion(term);
+                          }}
+                          className="px-3 py-2 rounded-full text-sm bg-[#f5f1eb] text-[#2d2926]/70 hover:bg-[#e8e3dc] transition-colors"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           
           <select 
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              const nextStatus = e.target.value;
+              setStatusFilter(nextStatus);
+              updateSearchParams({ status: nextStatus });
+            }}
             className="px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926]"
           >
             <option value="all">All Statuses</option>
@@ -141,35 +295,52 @@ export default function Filings() {
             <option value="Pending">Pending</option>
             <option value="Withdrawn">Withdrawn</option>
           </select>
+
+          <select
+            value={typeFilter}
+            onChange={(e) => {
+              const nextType = e.target.value as Filing['primaryImpactType'] | 'all';
+              setTypeFilter(nextType);
+              updateSearchParams({ type: nextType });
+            }}
+            className="px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926]"
+          >
+            <option value="all">All Impact Types</option>
+            {typeOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
         </div>
 
-        {/* Quick Stats */}
-        <div className="grid grid-cols-4 gap-4 mb-8">
-          <div className="bg-white rounded-2xl p-5 border border-[#e8e3dc]">
-            <div className="text-3xl font-bold text-[#2d2926]">
-              {isLoading ? '—' : stats.shown}
-            </div>
-            <div className="text-sm text-[#2d2926]/50">Filings shown</div>
+        {hasActiveFilters && (
+          <div className="flex flex-wrap items-center gap-3 mb-8">
+            <span className="text-sm text-[#2d2926]/50">Active filters:</span>
+            {search && (
+              <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#f5f1eb] text-[#2d2926]/70">
+                Search: {search}
+              </span>
+            )}
+            {statusFilter !== 'all' && (
+              <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#f5f1eb] text-[#2d2926]/70">
+                Status: {statusFilter}
+              </span>
+            )}
+            {activeTypeLabel && (
+              <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#3d6b59]/10 text-[#3d6b59]">
+                Impact: {activeTypeLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="text-sm text-[#3d6b59] font-medium hover:underline"
+            >
+              Clear filters
+            </button>
           </div>
-          <div className="bg-white rounded-2xl p-5 border border-[#e8e3dc]">
-            <div className="text-3xl font-bold text-[#e67e5a]">
-              {isLoading ? '—' : stats.withChanges}
-            </div>
-            <div className="text-sm text-[#2d2926]/50">With rate changes</div>
-          </div>
-          <div className="bg-white rounded-2xl p-5 border border-[#e8e3dc]">
-            <div className="text-3xl font-bold text-[#c4a77d]">
-              {isLoading ? '—' : stats.pending}
-            </div>
-            <div className="text-sm text-[#2d2926]/50">Pending review</div>
-          </div>
-          <div className="bg-white rounded-2xl p-5 border border-[#e8e3dc]">
-            <div className="text-3xl font-bold text-[#3d6b59]">
-              {isLoading || !stats.avgChange ? '—' : `+${stats.avgChange}%`}
-            </div>
-            <div className="text-sm text-[#2d2926]/50">Average change</div>
-          </div>
-        </div>
+        )}
 
         {/* Filings List */}
         <div className="space-y-4">
@@ -192,14 +363,17 @@ export default function Filings() {
             filings.map((filing) => {
               const pct = formatPct(filing.finalChangePct);
               const requestedPct = formatPct(filing.requestedChangePct);
+              const taxonomyMeta = getFilingTaxonomyMeta(filing.primaryImpactType);
               const statusClass = Object.entries(statusColors).find(([key]) => 
                 filing.filingStatus?.includes(key)
               )?.[1] || 'text-[#2d2926]/60 bg-[#f5f1eb]';
               
               return (
-                <div 
+                <button
                   key={filing.id}
-                  className="bg-white rounded-2xl border border-[#e8e3dc] p-6 hover:shadow-md transition-shadow"
+                  type="button"
+                  onClick={() => openFilingDetail(filing.id)}
+                  className="w-full bg-white rounded-2xl border border-[#e8e3dc] p-6 text-left hover:shadow-md transition-all hover:-translate-y-0.5"
                 >
                   {/* Header Row */}
                   <div className="flex items-start justify-between mb-4">
@@ -217,7 +391,7 @@ export default function Filings() {
                   </div>
 
                   {/* Main Content */}
-                  <div className="flex items-start justify-between">
+                  <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
                     <div className="flex-1">
                       <div className="text-lg font-semibold text-[#2d2926]">
                         {filing.companyName || 'Unknown Carrier'}
@@ -227,6 +401,41 @@ export default function Filings() {
                           {filing.description}
                         </p>
                       )}
+
+                      <div className={`mt-4 rounded-2xl border p-4 ${getImpactTone(filing)}`}>
+                        <div className="flex items-center gap-2 mb-2">
+                          <span className="text-lg">{taxonomyMeta.icon}</span>
+                          <span className="text-sm font-medium text-[#2d2926]">
+                            {taxonomyMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 mb-2">
+                          {filing.impactBadges.map((badge) => (
+                            <span
+                              key={badge}
+                              className={`px-3 py-1 rounded-full text-xs font-medium ${impactBadgeStyles[badge] || impactBadgeStyles.Monitor}`}
+                            >
+                              {badge}
+                            </span>
+                          ))}
+                          {filing.isShadowIncrease && (
+                            <span className="px-3 py-1 rounded-full text-xs font-medium text-[#9a6b3a] bg-[#c4a77d]/15">
+                              Shadow increase risk
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-sm text-[#2d2926]/80 leading-relaxed">
+                          {filing.impactSummary}
+                        </p>
+
+                        {filing.effectiveDateLabel && (
+                          <p className="mt-2 text-xs text-[#2d2926]/50">
+                            {filing.effectiveDateLabel}
+                          </p>
+                        )}
+                      </div>
                       
                       {/* Meta Row */}
                       <div className="flex items-center gap-4 mt-4 text-sm text-[#2d2926]/50">
@@ -244,30 +453,43 @@ export default function Filings() {
                           </>
                         )}
                       </div>
+
+                      <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#f5f1eb] px-4 py-2 text-xs font-medium uppercase tracking-[0.16em] text-[#5c4d3f]">
+                        Open filing dossier
+                        <span aria-hidden="true">→</span>
+                      </div>
                     </div>
 
                     {/* Rate Change */}
                     {(pct || requestedPct) && (
-                      <div className="text-right ml-6">
-                        {pct ? (
-                          <>
-                            <div className={`text-2xl font-bold ${pct.value >= 0 ? 'text-[#e67e5a]' : 'text-[#3d6b59]'}`}>
-                              {pct.display}
+                      <div className="lg:ml-6 lg:min-w-[140px]">
+                        <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+                          {pct && (
+                            <div className="text-left lg:text-right">
+                              <div className={`text-2xl font-bold ${pct.value >= 0 ? 'text-[#e67e5a]' : 'text-[#3d6b59]'}`}>
+                                {pct.display}
+                              </div>
+                              <div className="text-xs text-[#2d2926]/40">approved</div>
                             </div>
-                            <div className="text-xs text-[#2d2926]/40">approved</div>
-                          </>
-                        ) : requestedPct ? (
-                          <>
-                            <div className={`text-2xl font-bold ${requestedPct.value >= 0 ? 'text-[#c4a77d]' : 'text-[#3d6b59]'}`}>
-                              {requestedPct.display}
+                          )}
+                          {requestedPct && (
+                            <div className="text-left lg:text-right">
+                              <div className={`text-xl font-semibold ${requestedPct.value >= 0 ? 'text-[#c4a77d]' : 'text-[#3d6b59]'}`}>
+                                {requestedPct.display}
+                              </div>
+                              <div className="text-xs text-[#2d2926]/40">requested</div>
                             </div>
-                            <div className="text-xs text-[#2d2926]/40">requested</div>
-                          </>
-                        ) : null}
+                          )}
+                        </div>
+                        {!pct && requestedPct && (
+                          <p className="mt-2 text-xs text-[#2d2926]/40 lg:text-right">
+                            Final outcome not surfaced yet
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
-                </div>
+                </button>
               );
             })
           )}
@@ -279,8 +501,19 @@ export default function Filings() {
             <div className="text-5xl mb-4">📋</div>
             <h3 className="text-xl font-semibold mb-2">No filings match your filters</h3>
             <p className="text-[#2d2926]/50">
-              Try adjusting your search or filters to see more results.
+              {hasActiveFilters
+                ? 'Try clearing one of the active filters to broaden the results.'
+                : 'Try adjusting your search or filters to see more results.'}
             </p>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="mt-4 text-[#3d6b59] font-medium hover:underline"
+              >
+                Reset filters
+              </button>
+            )}
           </div>
         )}
 
@@ -298,6 +531,8 @@ export default function Filings() {
           </div>
         )}
       </div>
+
+      <FilingDetailSheet filing={selectedFiling} open={Boolean(selectedFiling)} onClose={closeFilingDetail} />
     </div>
   );
 }

@@ -4,8 +4,9 @@
  */
 
 import { useParams, Link } from 'react-router-dom';
-import { useCarrierDetail, useCarrierHistory, useMarketSummary } from '../api/hooks';
-import { formatPercent, formatDate, parsePercent } from '../api/client';
+import { useCarrierDetail, useCarrierHistory, useFilings, useMarketSummary } from '../api/hooks';
+import { formatPercent, formatDate, parsePercent, type Filing } from '../api/client';
+import { getFilingTaxonomyMeta, impactBadgeStyles } from '../lib/filingTaxonomy';
 import {
   XAxis,
   YAxis,
@@ -21,6 +22,9 @@ export default function CarrierDetail() {
   const carrierIdValue = carrierId ?? null;
   const { data: carrier, isLoading, error } = useCarrierDetail(carrierIdValue);
   const { data: historyData } = useCarrierHistory(carrierIdValue);
+  const { data: recentFilingsData, isLoading: loadingRecentFilings } = useFilings(
+    carrierIdValue ? { carrierId: carrierIdValue, limit: 12 } : undefined
+  );
   const { data: marketSummary } = useMarketSummary();
 
   if (isLoading) {
@@ -70,6 +74,20 @@ export default function CarrierDetail() {
   const marketAvg12mo = marketSummary?.avgChange12moPct
     ? parsePercent(marketSummary.avgChange12moPct)
     : null;
+  const recentFilings = recentFilingsData?.filings ?? [];
+  const featuredFilings = recentFilings.slice(0, 3);
+  const impactSummary = recentFilings.reduce<Record<string, number>>((acc, filing) => {
+    acc[filing.primaryImpactType] = (acc[filing.primaryImpactType] || 0) + 1;
+    return acc;
+  }, {});
+  const topImpacts = Object.entries(impactSummary)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([type, count]) => ({
+      type,
+      count,
+      meta: getFilingTaxonomyMeta(type),
+    }));
 
   // Use real history data if available, otherwise generate approximate
   const cumulativeHistory = historyData?.history?.length 
@@ -147,6 +165,68 @@ export default function CarrierDetail() {
             </div>
             <div className="text-xs text-[#2d2926]/40 mt-1">Most recent filing</div>
           </div>
+        </div>
+
+        {/* Recent Filing Explainers */}
+        <div className="bg-white rounded-3xl border border-[#e8e3dc] p-6 mb-10">
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between mb-6">
+            <div>
+              <h3 className="text-xl font-semibold mb-2">Recent Filing Explainers</h3>
+              <p className="text-[#2d2926]/50 text-sm max-w-2xl">
+                See the most recent homeowner-facing interpretation of this carrier's filings, not just its cumulative rate trend.
+              </p>
+            </div>
+            <Link
+              to={`/filings?carrierId=${carrier.carrierId}`}
+              className="text-[#3d6b59] font-medium hover:underline"
+            >
+              View full filing feed →
+            </Link>
+          </div>
+
+          {topImpacts.length > 0 && (
+            <div className="flex flex-wrap gap-3 mb-6">
+              {topImpacts.map(({ type, count, meta }) => (
+                <div
+                  key={type}
+                  className="px-4 py-3 rounded-2xl border border-[#e8e3dc] bg-[#faf8f5]"
+                >
+                  <div className="flex items-center gap-2 text-sm font-medium text-[#2d2926]">
+                    <span>{meta.icon}</span>
+                    <span>{meta.label}</span>
+                  </div>
+                  <div className="text-xs text-[#2d2926]/50 mt-1">
+                    {count} recent filing{count === 1 ? '' : 's'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {loadingRecentFilings ? (
+            <div className="space-y-4">
+              {Array.from({ length: 3 }).map((_, index) => (
+                <div key={index} className="rounded-2xl border border-[#e8e3dc] p-5 animate-pulse">
+                  <div className="h-5 w-48 bg-[#f5f1eb] rounded mb-3" />
+                  <div className="h-4 w-full bg-[#f5f1eb] rounded mb-2" />
+                  <div className="h-4 w-5/6 bg-[#f5f1eb] rounded" />
+                </div>
+              ))}
+            </div>
+          ) : featuredFilings.length > 0 ? (
+            <div className="space-y-4">
+              {featuredFilings.map((filing) => (
+                <CarrierFilingExplainerCard key={filing.id} filing={filing} />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-[#e8e3dc] bg-[#faf8f5] p-6 text-center">
+              <h4 className="font-medium mb-2">No recent filing explainers yet</h4>
+              <p className="text-sm text-[#2d2926]/50">
+                This carrier does not have recent filings surfaced in the current parsed snapshot.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Cumulative Chart */}
@@ -243,7 +323,7 @@ export default function CarrierDetail() {
         {/* What This Means */}
         <div className="bg-gradient-to-r from-[#faf5ef] to-[#f5f1eb] rounded-3xl p-8 border border-[#e8e3dc]">
           <h3 className="text-xl font-semibold mb-4">What This Means For You</h3>
-          <div className="grid grid-cols-2 gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div>
               <h4 className="font-medium mb-2 flex items-center gap-2">
                 <span className="text-xl">💰</span> Premium Impact
@@ -282,7 +362,7 @@ export default function CarrierDetail() {
         {/* Link to filings */}
         <div className="mt-8 text-center">
           <Link 
-            to={`/filings?search=${encodeURIComponent(carrier.companyName)}`}
+            to={`/filings?carrierId=${carrier.carrierId}`}
             className="text-[#3d6b59] font-medium hover:underline"
           >
             View all filings from {carrier.companyName} →
@@ -291,6 +371,91 @@ export default function CarrierDetail() {
       </div>
     </div>
   );
+}
+
+function CarrierFilingExplainerCard({ filing }: { filing: Filing }) {
+  const taxonomyMeta = getFilingTaxonomyMeta(filing.primaryImpactType);
+  const approvedChange = formatChange(filing.finalChangePct);
+  const requestedChange = formatChange(filing.requestedChangePct);
+
+  return (
+    <div className={`rounded-2xl border p-5 ${taxonomyMeta.toneClass}`}>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex-1">
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <span className="text-lg">{taxonomyMeta.icon}</span>
+            <span className="text-sm font-medium text-[#2d2926]">{taxonomyMeta.label}</span>
+            {filing.impactBadges.map((badge) => (
+              <span
+                key={badge}
+                className={`px-3 py-1 rounded-full text-xs font-medium ${impactBadgeStyles[badge] || impactBadgeStyles.Monitor}`}
+              >
+                {badge}
+              </span>
+            ))}
+            {filing.isShadowIncrease && (
+              <span className="px-3 py-1 rounded-full text-xs font-medium text-[#9a6b3a] bg-[#c4a77d]/15">
+                Shadow increase risk
+              </span>
+            )}
+          </div>
+
+          <p className="text-sm text-[#2d2926]/80 leading-relaxed">
+            {filing.impactSummary}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-3 mt-3 text-xs text-[#2d2926]/50">
+            <span>{filing.serffTrackingNumber || filing.filingNumber || `#${filing.id}`}</span>
+            {filing.dateReceived && <span>Received {formatFilingDate(filing.dateReceived)}</span>}
+            {filing.effectiveDateLabel && <span>{filing.effectiveDateLabel}</span>}
+          </div>
+        </div>
+
+        {(approvedChange || requestedChange) && (
+          <div className="lg:min-w-[150px]">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+              {approvedChange && (
+                <div className="text-left lg:text-right">
+                  <div className={`text-2xl font-bold ${approvedChange.value >= 0 ? 'text-[#e67e5a]' : 'text-[#3d6b59]'}`}>
+                    {approvedChange.display}
+                  </div>
+                  <div className="text-xs text-[#2d2926]/40">approved</div>
+                </div>
+              )}
+              {requestedChange && (
+                <div className="text-left lg:text-right">
+                  <div className={`text-xl font-semibold ${requestedChange.value >= 0 ? 'text-[#c4a77d]' : 'text-[#3d6b59]'}`}>
+                    {requestedChange.display}
+                  </div>
+                  <div className="text-xs text-[#2d2926]/40">requested</div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function formatChange(value: string | null) {
+  if (!value) return null;
+
+  const parsed = Number.parseFloat(value);
+  if (!Number.isFinite(parsed)) return null;
+
+  return {
+    value: parsed,
+    display: `${parsed >= 0 ? '+' : ''}${parsed.toFixed(1)}%`,
+  };
+}
+
+function formatFilingDate(date: string) {
+  return new Date(date).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
 }
 
 // Generate approximate cumulative history based on final cumulative value

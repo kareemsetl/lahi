@@ -25,6 +25,7 @@ function SortIcon({ field, currentField, currentOrder }: {
 
 export default function Carriers() {
   const [search, setSearch] = useState('');
+  const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [sortField, setSortField] = useState<SortField>('cumulative');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
 
@@ -87,6 +88,22 @@ export default function Carriers() {
     };
   }, [filteredCarriers]);
 
+  const carrierSuggestions = useMemo(() => {
+    if (!carriers) return [];
+
+    const normalizedSearch = search.trim().toLowerCase();
+    return carriers
+      .filter((carrier) => !normalizedSearch || carrier.companyName.toLowerCase().includes(normalizedSearch))
+      .slice(0, 6);
+  }, [carriers, search]);
+
+  const showSuggestions = isSearchFocused && carrierSuggestions.length > 0;
+
+  const applySuggestion = (value: string) => {
+    setSearch(value);
+    setIsSearchFocused(false);
+  };
+
   if (error) {
     return (
       <div className="px-6 py-12">
@@ -120,12 +137,43 @@ export default function Carriers() {
               type="text"
               placeholder="Search carriers..."
               value={search}
+              onFocus={() => setIsSearchFocused(true)}
+              onBlur={() => {
+                window.setTimeout(() => setIsSearchFocused(false), 120);
+              }}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926] placeholder-[#2d2926]/40 focus:outline-none focus:border-[#3d6b59]"
             />
             <span className="absolute right-6 top-1/2 -translate-y-1/2 text-[#2d2926]/30">
               🔍
             </span>
+            {showSuggestions && (
+              <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-20 bg-white border border-[#e8e3dc] rounded-2xl shadow-lg overflow-hidden">
+                <div className="p-3 border-b border-[#f5f1eb]">
+                  <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide mb-2">
+                    Carriers
+                  </div>
+                  <div className="space-y-1">
+                    {carrierSuggestions.map((carrier) => (
+                      <button
+                        key={carrier.carrierId}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySuggestion(carrier.companyName);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#f5f1eb] transition-colors"
+                      >
+                        <div className="font-medium text-sm text-[#2d2926]">{carrier.companyName}</div>
+                        <div className="text-xs text-[#2d2926]/45">
+                          {carrier.filingCountTotal || 0} filings tracked • {formatPercent(carrier.cumulativeSince2020Pct)}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

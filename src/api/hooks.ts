@@ -59,6 +59,7 @@ export function useProductLines() {
 export function useFilings(options?: { 
   search?: string; 
   status?: string; 
+  type?: Exclude<api.Filing['primaryImpactType'], 'flat'>;
   carrierId?: api.CarrierId;
   limit?: number;
 }) {

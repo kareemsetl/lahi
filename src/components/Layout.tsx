@@ -10,6 +10,16 @@ interface LayoutProps {
 
 export default function Layout({ children }: LayoutProps) {
   const location = useLocation();
+  const navLinks = [
+    { to: '/', label: 'Dashboard' },
+    { to: '/filings', label: 'Filings' },
+    { to: '/classifications', label: 'Classifications' },
+    { to: '/carriers', label: 'Carriers' },
+    { to: '/parishes', label: 'Parishes' },
+    { to: '/trends', label: 'Trends' },
+    { to: '/compare', label: 'Compare' },
+    { to: '/about', label: 'About' },
+  ];
   
   const isActive = (path: string) => location.pathname === path;
 
@@ -17,75 +27,32 @@ export default function Layout({ children }: LayoutProps) {
     <div className="min-h-screen bg-[#faf8f5] text-[#2d2926] font-['DM_Sans']">
       {/* Nav */}
       <nav className="fixed top-0 left-0 right-0 z-40 bg-[#faf8f5]/90 backdrop-blur-sm border-b border-[#e8e3dc]">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex justify-between items-center">
+        <div className="max-w-6xl mx-auto px-6 py-4 flex flex-col gap-3 md:flex-row md:justify-between md:items-center">
           <Link to="/" className="flex items-center gap-2">
             <img src="/logo.png" alt="LAHI" className="w-10 h-10" />
             <span className="text-xl font-semibold">LAHI</span>
           </Link>
           
-          <div className="flex items-center gap-6">
-            <Link 
-              to="/" 
-              className={`text-sm transition-colors ${
-                isActive('/') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Dashboard
-            </Link>
-            <Link 
-              to="/filings" 
-              className={`text-sm transition-colors ${
-                isActive('/filings') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Filings
-            </Link>
-            <Link 
-              to="/carriers" 
-              className={`text-sm transition-colors ${
-                isActive('/carriers') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Carriers
-            </Link>
-            <Link 
-              to="/parishes" 
-              className={`text-sm transition-colors ${
-                isActive('/parishes') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Parishes
-            </Link>
-            <Link 
-              to="/trends" 
-              className={`text-sm transition-colors ${
-                isActive('/trends') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Trends
-            </Link>
-            <Link 
-              to="/compare" 
-              className={`text-sm transition-colors ${
-                isActive('/compare') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              Compare
-            </Link>
-            <Link 
-              to="/about" 
-              className={`text-sm transition-colors ${
-                isActive('/about') ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
-              }`}
-            >
-              About
-            </Link>
+          <div className="w-full md:w-auto overflow-x-auto">
+            <div className="flex items-center gap-6 min-w-max pb-1 md:pb-0">
+              {navLinks.map((link) => (
+                <Link
+                  key={link.to}
+                  to={link.to}
+                  className={`text-sm transition-colors ${
+                    isActive(link.to) ? 'text-[#2d2926]' : 'text-[#2d2926]/60 hover:text-[#2d2926]'
+                  }`}
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </div>
           </div>
         </div>
       </nav>
 
       {/* Page Content */}
-      <main className="pt-20">
+      <main className="pt-32 md:pt-20">
         {children}
       </main>
 

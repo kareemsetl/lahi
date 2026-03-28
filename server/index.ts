@@ -9,6 +9,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { db, checkConnection } from './db';
+import { analyzeFilingImpact } from './filingImpact';
 import { 
   carrierCumulativeMetrics, 
   carrierProductCumulativeMetrics, 
@@ -16,7 +17,7 @@ import {
   stgFilings,
   classificationSummary,
 } from './db/schema';
-import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
 
 const app = express();
 const PORT = process.env.API_PORT || 3001;
@@ -402,22 +403,27 @@ app.get('/api/filings', async (req, res) => {
     const search = req.query.search as string | undefined;
     const status = req.query.status as string | undefined;
     const carrierId = req.query.carrierId as string | undefined;
+    const impactType = (req.query.type as string | undefined) || (req.query.impactType as string | undefined);
     const limit = parseInt(req.query.limit as string) || 50;
     const offset = parseInt(req.query.offset as string) || 0;
 
-    const conditions = [];
+    const conditions: SQL[] = [];
     if (carrierId) {
       conditions.push(eq(stgFilings.carrierId, carrierId));
     }
     if (search) {
       const pattern = `%${search}%`;
-      conditions.push(or(
+      const searchCondition = or(
         ilike(stgFilings.companyName, pattern),
         ilike(stgFilings.description, pattern),
         ilike(stgFilings.serffTrackingNumber, pattern),
         ilike(stgFilings.filingNumber, pattern),
         ilike(stgFilings.productLine, pattern)
-      ));
+      );
+
+      if (searchCondition) {
+        conditions.push(searchCondition);
+      }
     }
     if (status && status !== 'all') {
       conditions.push(ilike(stgFilings.filingStatus, `%${status}%`));
@@ -425,13 +431,15 @@ app.get('/api/filings', async (req, res) => {
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const filings = await db
+    const baseQuery = db
       .select({
         id: stgFilings.id,
         filingNumber: stgFilings.filingNumber,
         serffTrackingNumber: stgFilings.serffTrackingNumber,
         carrierId: stgFilings.carrierId,
         companyName: stgFilings.companyName,
+        companyReference: stgFilings.companyReference,
+        state: stgFilings.state,
         lineOfBusiness: stgFilings.lineOfBusiness,
         filingType: stgFilings.filingType,
         filingProvision: stgFilings.filingProvision,
@@ -439,31 +447,60 @@ app.get('/api/filings', async (req, res) => {
         dateReceived: stgFilings.dateReceived,
         actionDate: stgFilings.actionDate,
         effectiveDateNew: stgFilings.effectiveDateNew,
+        effectiveDateRenewal: stgFilings.effectiveDateRenewal,
         requestedChangePct: stgFilings.requestedChangePct,
         finalChangePct: stgFilings.finalChangePct,
+        requestedImpactDollars: stgFilings.requestedImpactDollars,
+        finalImpactDollars: stgFilings.finalImpactDollars,
         policyholdersAffected: stgFilings.policyholdersAffected,
         filingStatus: stgFilings.filingStatus,
         sourceFile: stgFilings.sourceFile,
         sourceUrl: stgFilings.sourceUrl,
+        sourceHash: stgFilings.sourceHash,
+        createdAt: stgFilings.createdAt,
+        updatedAt: stgFilings.updatedAt,
         productLine: stgFilings.productLine,
       })
       .from(stgFilings)
       .where(whereClause)
-      .orderBy(desc(stgFilings.dateReceived))
-      .limit(limit + 1)
-      .offset(offset);
+      .orderBy(desc(stgFilings.dateReceived));
 
-    const hasMore = filings.length > limit;
-    const pageRows = hasMore ? filings.slice(0, limit) : filings;
+    let enrichedRows;
+    let total;
+    let hasMore;
 
-    const totalResult = await db
-      .select({ count: sql<number>`count(*)` })
-      .from(stgFilings)
-      .where(whereClause);
+    if (impactType) {
+      const allRows = await baseQuery;
+      const filteredRows = allRows
+        .map((filing) => ({
+          ...filing,
+          ...analyzeFilingImpact(filing),
+        }))
+        .filter((filing) => filing.primaryImpactType === impactType);
+
+      total = filteredRows.length;
+      enrichedRows = filteredRows.slice(offset, offset + limit);
+      hasMore = offset + limit < total;
+    } else {
+      const filings = await baseQuery.limit(limit + 1).offset(offset);
+      hasMore = filings.length > limit;
+      const pageRows = hasMore ? filings.slice(0, limit) : filings;
+      enrichedRows = pageRows.map((filing) => ({
+        ...filing,
+        ...analyzeFilingImpact(filing),
+      }));
+
+      const totalResult = await db
+        .select({ count: sql<number>`count(*)` })
+        .from(stgFilings)
+        .where(whereClause);
+
+      total = Number(totalResult[0]?.count || 0);
+    }
 
     res.json({
-      filings: pageRows,
-      total: Number(totalResult[0]?.count || 0),
+      filings: enrichedRows,
+      total,
       hasMore,
     });
   } catch (error) {

@@ -2,6 +2,8 @@
  * API Client for LAHI Backend
  */
 
+import type { FilingTaxonomyType, ImpactBadge } from '../lib/filingTaxonomy';
+
 const API_BASE = '/api';
 
 export type CarrierId = string;
@@ -203,6 +205,8 @@ export interface Filing {
   serffTrackingNumber: string | null;
   carrierId: CarrierId | null;
   companyName: string | null;
+  companyReference: string | null;
+  state: string | null;
   lineOfBusiness: string | null;
   filingType: string | null;
   filingProvision: string | null;
@@ -210,13 +214,26 @@ export interface Filing {
   dateReceived: string | null;
   actionDate: string | null;
   effectiveDateNew: string | null;
+  effectiveDateRenewal: string | null;
   requestedChangePct: string | null;
   finalChangePct: string | null;
+  requestedImpactDollars: string | null;
+  finalImpactDollars: string | null;
   policyholdersAffected: number | null;
   filingStatus: string | null;
   sourceFile: string | null;
   sourceUrl: string | null;
+  sourceHash: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
   productLine: string | null;
+  primaryImpactType: Exclude<FilingTaxonomyType, 'flat'>;
+  impactBadges: ImpactBadge[];
+  impactSummary: string;
+  effectiveDateLabel: string | null;
+  changeDirection: 'increase' | 'decrease' | 'flat' | 'unclear';
+  isRateChange: boolean;
+  isShadowIncrease: boolean;
 }
 
 export interface FilingsResponse {
@@ -229,6 +246,7 @@ export interface FilingsResponse {
 export async function getFilings(options?: { 
   search?: string; 
   status?: string; 
+  type?: Exclude<FilingTaxonomyType, 'flat'>;
   carrierId?: CarrierId;
   limit?: number;
   offset?: number;
@@ -236,6 +254,7 @@ export async function getFilings(options?: {
   const params = new URLSearchParams();
   if (options?.search) params.set('search', options.search);
   if (options?.status) params.set('status', options.status);
+  if (options?.type) params.set('type', options.type);
   if (options?.carrierId) params.set('carrierId', options.carrierId.toString());
   if (options?.limit) params.set('limit', options.limit.toString());
   if (options?.offset) params.set('offset', options.offset.toString());

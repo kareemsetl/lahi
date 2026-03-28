@@ -3,80 +3,17 @@
  * Powered by real data from API
  */
 
-import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import { useClassifications, useMonthlyTrends } from '../api/hooks';
+import { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useClassifications } from '../api/hooks';
+import { getFilingTaxonomyMeta } from '../lib/filingTaxonomy';
 import {
   PieChart,
   Pie,
   Cell,
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
   Tooltip,
-  Legend,
 } from 'recharts';
-
-// Classification metadata
-const classificationMeta: Record<string, { 
-  label: string; 
-  description: string; 
-  icon: string; 
-  color: string;
-  examples: string[];
-}> = {
-  rate_increase: { 
-    label: 'Rate Increases', 
-    description: 'Direct premium increases approved by LDI',
-    icon: '📈',
-    color: '#e67e5a',
-    examples: ['Overall rate revision', 'Premium adjustment', 'Base rate change'],
-  },
-  rate_decrease: { 
-    label: 'Rate Decreases', 
-    description: 'Premium reductions (rare but they happen!)',
-    icon: '📉',
-    color: '#3d6b59',
-    examples: ['Competitive adjustment', 'Loss ratio improvement'],
-  },
-  flat: { 
-    label: 'No Change', 
-    description: 'Filings with 0% rate impact',
-    icon: '➡️',
-    color: '#8db58a',
-    examples: ['Rule update only', 'Form revision'],
-  },
-  deductible_change: { 
-    label: 'Deductible Changes', 
-    description: 'Changes to wind/hail, hurricane, or standard deductibles',
-    icon: '🎯',
-    color: '#c4a77d',
-    examples: ['Wind/hail deductible increase', 'Hurricane deductible revision'],
-  },
-  underwriting_tightening: { 
-    label: 'Underwriting Changes', 
-    description: 'Stricter eligibility rules, inspections, or restrictions',
-    icon: '📋',
-    color: '#7a5a8a',
-    examples: ['Roof age requirements', 'Coastal restrictions'],
-  },
-  coverage_restriction: { 
-    label: 'Coverage Restrictions', 
-    description: 'New exclusions or reduced coverage limits',
-    icon: '🚫',
-    color: '#5a7a9a',
-    examples: ['Cosmetic damage exclusion', 'ACV roof settlement'],
-  },
-  mitigation_credit_change: { 
-    label: 'Mitigation Credit Changes', 
-    description: 'Changes to discounts for FORTIFIED, wind mitigation, etc.',
-    icon: '🏠',
-    color: '#9a6b3a',
-    examples: ['FORTIFIED credit changes', 'Wind mitigation discount'],
-  },
-};
 
 // Custom tooltip for pie chart
 function CustomPieTooltip({ active, payload }: { 
@@ -97,23 +34,16 @@ function CustomPieTooltip({ active, payload }: {
 }
 
 export default function Classifications() {
-  const [selectedType, setSelectedType] = useState<string | null>(null);
-  
+  const navigate = useNavigate();
+  const [hoveredType, setHoveredType] = useState<string | null>(null);
   const { data: classifications, isLoading: loadingClassifications, error } = useClassifications();
-  const { data: monthlyTrends, isLoading: loadingTrends } = useMonthlyTrends();
 
   // Transform classification data for display
   const classificationData = useMemo(() => {
     if (!classifications) return [];
     return classifications.map(c => ({
       type: c.classificationType,
-      ...classificationMeta[c.classificationType] || {
-        label: c.classificationType,
-        description: 'Other filing type',
-        icon: '📄',
-        color: '#888',
-        examples: [],
-      },
+      ...getFilingTaxonomyMeta(c.classificationType),
       count: c.filingCount,
       count12mo: c.filingCount12mo,
       avgChange: c.avgApprovedChangePct ? parseFloat(c.avgApprovedChangePct) : null,
@@ -125,27 +55,23 @@ export default function Classifications() {
   const totalFilings = classificationData.reduce((sum, c) => sum + c.count, 0);
 
   const pieData = classificationData.map(c => ({
+    type: c.type,
     name: c.label,
     value: c.count,
     color: c.color,
   }));
 
-  // Transform monthly trends for bar chart (last 6 months)
-  const monthlyChartData = useMemo(() => {
-    if (!monthlyTrends) return [];
-    const recent = monthlyTrends.slice(-6);
-    return recent.map(m => ({
-      month: new Date(m.month).toLocaleDateString('en-US', { month: 'short' }),
-      increases: m.increaseCount,
-      decreases: m.decreaseCount,
-      flat: m.flatCount,
-      unknown: m.unknownCount,
-    }));
-  }, [monthlyTrends]);
+  const displayClassificationData = useMemo(() => {
+    if (!hoveredType) return classificationData;
 
-  const selectedClassification = selectedType 
-    ? classificationData.find(c => c.type === selectedType) 
-    : null;
+    const hovered = classificationData.find((classification) => classification.type === hoveredType);
+    if (!hovered) return classificationData;
+
+    return [
+      hovered,
+      ...classificationData.filter((classification) => classification.type !== hoveredType),
+    ];
+  }, [classificationData, hoveredType]);
 
   // Calculate non-rate impacts total
   const nonRateImpacts = classificationData
@@ -177,6 +103,9 @@ export default function Classifications() {
             can understand <em>how</em> carriers are impacting your premiums — not just 
             the headline percentage.
           </p>
+          <p className="text-[#2d2926]/45 text-sm mt-3 max-w-2xl">
+            Tap any category below to jump straight into the filings behind it.
+          </p>
         </div>
 
         {/* Key Insight Box */}
@@ -196,9 +125,9 @@ export default function Classifications() {
         </div>
 
         {/* Main Content Grid */}
-        <div className="grid grid-cols-3 gap-8 mb-12">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 mb-12">
           {/* Pie Chart */}
-          <div className="col-span-1 bg-white rounded-3xl border border-[#e8e3dc] p-6">
+          <div className="bg-white rounded-3xl border border-[#e8e3dc] p-6">
             <h3 className="text-lg font-semibold mb-4">Filing Distribution</h3>
             {loadingClassifications ? (
               <div className="h-[280px] flex items-center justify-center">
@@ -216,8 +145,14 @@ export default function Classifications() {
                       outerRadius={100}
                       paddingAngle={2}
                       dataKey="value"
-                      onMouseEnter={(_, index) => setSelectedType(classificationData[index]?.type || null)}
-                      onMouseLeave={() => setSelectedType(null)}
+                      onMouseEnter={(_, index) => setHoveredType(pieData[index]?.type || null)}
+                      onMouseLeave={() => setHoveredType(null)}
+                      onClick={(_, index) => {
+                        const selectedType = pieData[index]?.type;
+                        if (selectedType) {
+                          navigate(`/filings?type=${selectedType}`);
+                        }
+                      }}
                     >
                       {pieData.map((entry, index) => (
                         <Cell 
@@ -241,7 +176,7 @@ export default function Classifications() {
           </div>
 
           {/* Classification Cards */}
-          <div className="col-span-2 grid grid-cols-2 gap-4">
+          <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
             {loadingClassifications ? (
               Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="bg-white rounded-2xl border border-[#e8e3dc] p-5 animate-pulse">
@@ -251,16 +186,15 @@ export default function Classifications() {
                 </div>
               ))
             ) : (
-              classificationData.map((classification) => (
-                <div
+              displayClassificationData.map((classification) => (
+                <Link
                   key={classification.type}
-                  className={`bg-white rounded-2xl border p-5 transition-all cursor-pointer ${
-                    selectedType === classification.type 
-                      ? 'border-[#3d6b59] shadow-md' 
-                      : 'border-[#e8e3dc] hover:border-[#c4a77d]'
+                  to={`/filings?type=${classification.type}`}
+                  className={`bg-white rounded-2xl border p-5 transition-all hover:border-[#c4a77d] hover:shadow-md ${
+                    hoveredType === classification.type
+                      ? 'border-[#3d6b59] shadow-md ring-2 ring-[#3d6b59]/10'
+                      : 'border-[#e8e3dc]'
                   }`}
-                  onMouseEnter={() => setSelectedType(classification.type)}
-                  onMouseLeave={() => setSelectedType(null)}
                 >
                   <div className="flex items-start justify-between mb-3">
                     <div className="flex items-center gap-2">
@@ -281,96 +215,31 @@ export default function Classifications() {
                   <p className="text-sm text-[#2d2926]/50 leading-relaxed">
                     {classification.description}
                   </p>
+                  {classification.examples.length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {classification.examples.slice(0, 2).map((ex, i) => (
+                        <span
+                          key={i}
+                          className="px-3 py-1 rounded-full text-xs bg-[#f5f1eb] text-[#2d2926]/70"
+                        >
+                          {ex}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-3 pt-3 border-t border-[#e8e3dc] flex justify-between text-sm">
                     <span className="text-[#2d2926]/40">{classification.count12mo} in 12mo</span>
-                    {classification.avgChange !== null && (
-                      <span className={classification.avgChange >= 0 ? 'text-[#e67e5a]' : 'text-[#3d6b59]'}>
-                        Avg {classification.avgChange >= 0 ? '+' : ''}{classification.avgChange.toFixed(1)}%
-                      </span>
-                    )}
+                    <span className="text-[#3d6b59] font-medium">View filings →</span>
                   </div>
-                </div>
+                </Link>
               ))
             )}
           </div>
         </div>
 
-        {/* Detail Panel (shows when hovering) */}
-        {selectedClassification && (
-          <div className="bg-white rounded-3xl border border-[#e8e3dc] p-8 mb-10">
-            <div className="flex items-start justify-between">
-              <div>
-                <div className="flex items-center gap-3 mb-2">
-                  <span className="text-3xl">{selectedClassification.icon}</span>
-                  <h3 className="text-2xl font-semibold">{selectedClassification.label}</h3>
-                </div>
-                <p className="text-[#2d2926]/60 mb-4">{selectedClassification.description}</p>
-                <div className="flex gap-2 flex-wrap">
-                  <span className="text-sm text-[#2d2926]/40">Examples:</span>
-                  {selectedClassification.examples.map((ex, i) => (
-                    <span 
-                      key={i}
-                      className="px-3 py-1 rounded-full text-xs bg-[#f5f1eb] text-[#2d2926]/70"
-                    >
-                      {ex}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <Link 
-                to={`/filings?type=${selectedClassification.type}`}
-                className="px-6 py-3 bg-[#3d6b59] text-white rounded-full text-sm font-medium hover:bg-[#2d5445] transition-colors"
-              >
-                View filings →
-              </Link>
-            </div>
-          </div>
-        )}
-
-        {/* Monthly Trend Chart */}
-        <div className="bg-white rounded-3xl border border-[#e8e3dc] p-8">
-          <h3 className="text-xl font-semibold mb-2">Filing Activity by Month</h3>
-          <p className="text-[#2d2926]/50 mb-6">Rate changes, by direction (last 6 months)</p>
-          
-          {loadingTrends ? (
-            <div className="h-[300px] flex items-center justify-center">
-              <div className="animate-pulse text-[#2d2926]/30">Loading trends...</div>
-            </div>
-          ) : (
-            <div className="h-[300px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthlyChartData}>
-                  <XAxis 
-                    dataKey="month" 
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#2d2926', opacity: 0.5, fontSize: 12 }}
-                  />
-                  <YAxis 
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#2d2926', opacity: 0.5, fontSize: 12 }}
-                  />
-                  <Tooltip 
-                    contentStyle={{ 
-                      borderRadius: '12px', 
-                      border: '1px solid #e8e3dc',
-                      boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'
-                    }} 
-                  />
-                  <Legend />
-                  <Bar dataKey="increases" name="Rate Increases" fill="#e67e5a" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="decreases" name="Rate Decreases" fill="#3d6b59" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="flat" name="No Change" fill="#c4a77d" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </div>
-
         {/* Non-Rate Impact Callout */}
         <div className="mt-10 bg-[#3d6b59] rounded-3xl p-8 text-white">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
             <div>
               <h3 className="text-2xl font-semibold mb-2">Tracking "Shadow Increases"</h3>
               <p className="text-white/70 max-w-xl">
