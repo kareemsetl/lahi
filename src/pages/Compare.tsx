@@ -10,13 +10,16 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { 
   getCarriers, 
+  getCarrierDetail,
   compareCarriers, 
   getMarketSummary,
   formatPercent, 
   formatDate, 
   parsePercent,
+  type CarrierId,
   type CarrierMetrics,
   type ComparisonResult,
   type MarketSummary
@@ -27,7 +30,7 @@ function CarrierSelector({
   selectedIds, 
   onSelect,
 }: { 
-  selectedIds: number[];
+  selectedIds: CarrierId[];
   onSelect: (carrier: CarrierMetrics) => void;
 }) {
   const [search, setSearch] = useState('');
@@ -142,16 +145,18 @@ function CarrierChip({
 function ComparisonCard({ 
   carrier, 
   color,
-  marketAvg,
+  benchmarkAvg,
+  benchmarkLabel,
   rank
 }: { 
   carrier: CarrierMetrics;
   color: string;
-  marketAvg: number | null;
+  benchmarkAvg: number | null;
+  benchmarkLabel: string;
   rank?: number;
 }) {
   const cumulative = parsePercent(carrier.cumulativeSince2020Pct);
-  const vsMarket = marketAvg ? cumulative - marketAvg : null;
+  const vsBenchmark = benchmarkAvg !== null ? cumulative - benchmarkAvg : null;
 
   return (
     <div className="bg-white rounded-2xl border border-[#e8e3dc] overflow-hidden">
@@ -173,13 +178,13 @@ function ComparisonCard({
         </div>
         <div className="text-sm text-[#2d2926]/50 mt-1">Cumulative since 2020</div>
         
-        {vsMarket !== null && (
+        {vsBenchmark !== null && (
           <div className={`inline-flex items-center gap-1 mt-3 px-2 py-1 rounded text-xs font-medium ${
-            vsMarket > 10 ? 'bg-red-100 text-red-700' :
-            vsMarket > 0 ? 'bg-amber-100 text-amber-700' :
+            vsBenchmark > 10 ? 'bg-red-100 text-red-700' :
+            vsBenchmark > 0 ? 'bg-amber-100 text-amber-700' :
             'bg-green-100 text-green-700'
           }`}>
-            {vsMarket > 0 ? '↑' : '↓'} {Math.abs(vsMarket).toFixed(1)}% vs market avg
+            {vsBenchmark > 0 ? '↑' : '↓'} {Math.abs(vsBenchmark).toFixed(1)}% {benchmarkLabel}
           </div>
         )}
       </div>
@@ -225,6 +230,7 @@ function ComparisonCard({
 
 // Main comparison page
 export default function Compare() {
+  const [searchParams] = useSearchParams();
   const [selectedCarriers, setSelectedCarriers] = useState<CarrierMetrics[]>([]);
   const [comparison, setComparison] = useState<ComparisonResult | null>(null);
   const [marketSummary, setMarketSummary] = useState<MarketSummary | null>(null);
@@ -238,6 +244,41 @@ export default function Compare() {
   useEffect(() => {
     getMarketSummary().then(setMarketSummary).catch(console.error);
   }, []);
+
+  useEffect(() => {
+    const carrierParam = searchParams.get('carriers');
+    if (!carrierParam || selectedCarriers.length > 0) {
+      return;
+    }
+
+    const carrierIds = carrierParam
+      .split(',')
+      .map(id => id.trim())
+      .filter(Boolean)
+      .slice(0, 5);
+
+    if (carrierIds.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+
+    Promise.all(carrierIds.map(id => getCarrierDetail(id).catch(() => null)))
+      .then(results => {
+        if (cancelled) return;
+        const carriers = results
+          .filter((result): result is Awaited<ReturnType<typeof getCarrierDetail>> => Boolean(result))
+          .map(({ products: _products, ...carrier }) => carrier);
+        setSelectedCarriers(carriers);
+      })
+      .catch((err) => {
+        console.error('Failed to restore compared carriers from URL:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, selectedCarriers.length]);
 
   // Load comparison when carriers change
   const loadComparison = useCallback(async () => {
@@ -269,7 +310,7 @@ export default function Compare() {
     setSelectedCarriers(prev => [...prev, carrier]);
   };
 
-  const handleRemoveCarrier = (carrierId: number) => {
+  const handleRemoveCarrier = (carrierId: CarrierId) => {
     setSelectedCarriers(prev => prev.filter(c => c.carrierId !== carrierId));
   };
 
@@ -280,8 +321,8 @@ export default function Compare() {
       )
     : [];
 
-  const marketAvg = marketSummary?.avgChange12moPct 
-    ? parsePercent(marketSummary.avgChange12moPct) 
+  const selectedAverage = sortedCarriers.length > 1
+    ? sortedCarriers.reduce((sum, carrier) => sum + parsePercent(carrier.cumulativeSince2020Pct), 0) / sortedCarriers.length
     : null;
 
   return (
@@ -415,7 +456,8 @@ export default function Compare() {
                   key={carrier.carrierId}
                   carrier={carrier}
                   color={colors[selectedCarriers.findIndex(c => c.carrierId === carrier.carrierId)]}
-                  marketAvg={marketAvg}
+                  benchmarkAvg={selectedAverage}
+                  benchmarkLabel="vs selected avg"
                   rank={i + 1}
                 />
               ))}

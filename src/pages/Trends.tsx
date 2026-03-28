@@ -61,7 +61,7 @@ export default function Trends() {
                 <li className="flex items-start gap-3">
                   <span className="w-2 h-2 rounded-full bg-[#3d6b59] mt-2 flex-shrink-0" />
                   <span>
-                    The market average 12-month change is <strong>{avgChange >= 0 ? '+' : ''}{avgChange.toFixed(1)}%</strong>.
+                    The homeowners market average 12-month change is <strong>{avgChange >= 0 ? '+' : ''}{avgChange.toFixed(1)}%</strong>.
                     {avgChange > 5 && ' Rate increases continue to outpace inflation.'}
                     {avgChange <= 5 && avgChange > 0 && ' The market shows moderate upward pressure.'}
                     {avgChange <= 0 && ' Rates have stabilized or decreased on average.'}
@@ -70,9 +70,9 @@ export default function Trends() {
                 <li className="flex items-start gap-3">
                   <span className="w-2 h-2 rounded-full bg-[#c4a77d] mt-2 flex-shrink-0" />
                   <span>
-                    <strong>{marketSummary?.activeCarriers12mo || 0}</strong> carriers filed rate changes 
-                    in the past 12 months, with <strong>{marketSummary?.increases12mo || 0}</strong> increases 
-                    and <strong>{marketSummary?.decreases12mo || 0}</strong> decreases.
+                    <strong>{marketSummary?.activeCarriers12mo || 0}</strong> carriers filed homeowners-related
+                    activity in the past 12 months, with <strong>{marketSummary?.increases12mo || 0}</strong> approved increases
+                    and <strong>{marketSummary?.decreases12mo || 0}</strong> approved decreases.
                   </span>
                 </li>
               </ul>
@@ -185,7 +185,7 @@ export default function Trends() {
             <div className="text-3xl font-bold text-[#2d2926]">
               {isLoading ? '—' : marketSummary?.totalFilings?.toLocaleString()}
             </div>
-            <div className="text-sm text-[#2d2926]/50 mt-1">Total Filings</div>
+            <div className="text-sm text-[#2d2926]/50 mt-1">Homeowners Filings</div>
           </div>
           <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6 text-center">
             <div className="text-3xl font-bold text-[#e67e5a]">

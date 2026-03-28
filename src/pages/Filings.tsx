@@ -4,24 +4,32 @@
  */
 
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useFilings } from '../api/hooks';
 
 // Status badge colors
 const statusColors: Record<string, string> = {
   'Approved': 'text-[#3d6b59] bg-[#3d6b59]/10',
+  'Approved - Amended Rate': 'text-[#3d6b59] bg-[#3d6b59]/10',
   'Approved - Corrected Rate': 'text-[#3d6b59] bg-[#3d6b59]/10',
+  'Approved - Amended Other': 'text-[#3d6b59] bg-[#3d6b59]/10',
   'Pending': 'text-[#c4a77d] bg-[#c4a77d]/10',
+  'Acknowledged': 'text-[#c4a77d] bg-[#c4a77d]/10',
+  'Meets Requirements': 'text-[#c4a77d] bg-[#c4a77d]/10',
   'Withdrawn': 'text-[#2d2926]/40 bg-[#2d2926]/5',
   'Disapproved': 'text-[#e67e5a] bg-[#e67e5a]/10',
 };
 
 export default function Filings() {
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const carrierId = searchParams.get('carrierId') || undefined;
 
   const { data, isLoading, error } = useFilings({ 
     search: search || undefined,
     status: statusFilter !== 'all' ? statusFilter : undefined,
+    carrierId,
     limit: 50 
   });
 
@@ -44,6 +52,7 @@ export default function Filings() {
   // Derive filing type label from filing_type or line_of_business
   const getFilingTypeLabel = (filing: NonNullable<typeof data>['filings'][0]) => {
     if (filing.filingType) return filing.filingType;
+    if (filing.productLine) return filing.productLine;
     if (filing.lineOfBusiness) return filing.lineOfBusiness;
     return 'Rate Filing';
   };
@@ -64,6 +73,19 @@ export default function Filings() {
 
   const filings = data?.filings || [];
   const totalCount = data?.total || 0;
+  const sourceFile = filings[0]?.sourceFile || null;
+
+  const formatSourceSnapshot = (filename: string | null) => {
+    if (!filename) return 'Current dataset snapshot';
+    const match = filename.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return filename;
+    const [, year, month, day] = match;
+    return new Date(`${year}-${month}-${day}`).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  };
 
   // Calculate stats from visible filings
   const stats = {
@@ -84,13 +106,13 @@ export default function Filings() {
         {/* Header */}
         <div className="mb-10">
           <div className="inline-flex items-center gap-2 px-4 py-2 bg-[#3d6b59]/10 rounded-full text-sm text-[#3d6b59] mb-4">
-            <span className="w-2 h-2 rounded-full bg-[#3d6b59] animate-pulse" />
-            Live feed • {totalCount.toLocaleString()} total filings
+            <span className="w-2 h-2 rounded-full bg-[#3d6b59]" />
+            Snapshot: {formatSourceSnapshot(sourceFile)} • {totalCount.toLocaleString()} filings
           </div>
           <h1 className="text-4xl font-semibold mb-4">Rate Filings</h1>
           <p className="text-[#2d2926]/60 text-lg max-w-2xl">
-            Every rate change, rule update, and form revision filed with the Louisiana 
-            Department of Insurance. See what's happening as it happens.
+            Browse the latest parsed Louisiana Department of Insurance snapshot, including
+            rate changes, rule updates, and form revisions.
           </p>
         </div>
 

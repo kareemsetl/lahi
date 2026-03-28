@@ -4,9 +4,11 @@
 
 const API_BASE = '/api';
 
+export type CarrierId = string;
+
 // Types matching backend responses
 export interface CarrierMetrics {
-  carrierId: number;
+  carrierId: CarrierId;
   companyName: string;
   state?: string;
   asOfDate: string | null;
@@ -23,7 +25,7 @@ export interface CarrierMetrics {
 
 export interface CarrierProductMetrics {
   id: number;
-  carrierId: number;
+  carrierId: CarrierId;
   companyName: string;
   productLine: string;
   cumulativeSince2020Pct: string | null;
@@ -80,7 +82,7 @@ export async function getTopCarriers(limit = 10): Promise<CarrierMetrics[]> {
   return res.json();
 }
 
-export async function compareCarriers(carrierIds: number[]): Promise<ComparisonResult> {
+export async function compareCarriers(carrierIds: CarrierId[]): Promise<ComparisonResult> {
   const res = await fetch(`${API_BASE}/carriers/compare?ids=${carrierIds.join(',')}`);
   if (!res.ok) {
     throw new Error('Failed to compare carriers');
@@ -88,7 +90,7 @@ export async function compareCarriers(carrierIds: number[]): Promise<ComparisonR
   return res.json();
 }
 
-export async function getCarrierDetail(carrierId: number): Promise<CarrierWithProducts> {
+export async function getCarrierDetail(carrierId: CarrierId): Promise<CarrierWithProducts> {
   const res = await fetch(`${API_BASE}/carriers/${carrierId}`);
   if (!res.ok) {
     throw new Error('Carrier not found');
@@ -162,7 +164,7 @@ export interface CarrierHistoryPoint {
 }
 
 export interface CarrierHistoryResponse {
-  carrierId: number;
+  carrierId: CarrierId;
   companyName: string;
   history: CarrierHistoryPoint[];
 }
@@ -186,7 +188,7 @@ export async function getMonthlyTrends(): Promise<MonthlyTrend[]> {
 }
 
 // Get carrier history
-export async function getCarrierHistory(carrierId: number): Promise<CarrierHistoryResponse> {
+export async function getCarrierHistory(carrierId: CarrierId): Promise<CarrierHistoryResponse> {
   const res = await fetch(`${API_BASE}/carriers/${carrierId}/history`);
   if (!res.ok) {
     throw new Error('Failed to fetch carrier history');
@@ -199,7 +201,7 @@ export interface Filing {
   id: number;
   filingNumber: string | null;
   serffTrackingNumber: string | null;
-  carrierId: string | null;
+  carrierId: CarrierId | null;
   companyName: string | null;
   lineOfBusiness: string | null;
   filingType: string | null;
@@ -212,6 +214,7 @@ export interface Filing {
   finalChangePct: string | null;
   policyholdersAffected: number | null;
   filingStatus: string | null;
+  sourceFile: string | null;
   sourceUrl: string | null;
   productLine: string | null;
 }
@@ -226,7 +229,7 @@ export interface FilingsResponse {
 export async function getFilings(options?: { 
   search?: string; 
   status?: string; 
-  carrierId?: number;
+  carrierId?: CarrierId;
   limit?: number;
   offset?: number;
 }): Promise<FilingsResponse> {

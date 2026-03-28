@@ -129,7 +129,7 @@ export default function RateTrendChart({
         <div>
           <h3 className="text-2xl font-semibold text-[#2d2926]">{title}</h3>
           <p className="text-[#2d2926]/50 mt-1">
-            Monthly filings and their average rate impact since 2020
+            Monthly filings and their average rate impact across the selected date range
           </p>
         </div>
         
@@ -230,7 +230,7 @@ export default function RateTrendChart({
           </div>
           <div className="text-center">
             <div className="text-2xl font-bold text-[#c4a77d]">+{stats.lowest.toFixed(1)}%</div>
-            <div className="text-sm text-[#2d2926]/50">Lowest top-5</div>
+            <div className="text-sm text-[#2d2926]/50">5th-highest shown</div>
           </div>
           <div className="text-center">
             <div className="text-2xl font-bold text-[#2d2926]">{stats.totalFilings.toLocaleString()}</div>

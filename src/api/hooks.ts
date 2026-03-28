@@ -30,7 +30,7 @@ export function useTopCarriers(limit = 10) {
 }
 
 // Carrier detail hook
-export function useCarrierDetail(carrierId: number | null) {
+export function useCarrierDetail(carrierId: api.CarrierId | null) {
   return useQuery({
     queryKey: ['carriers', carrierId],
     queryFn: () => api.getCarrierDetail(carrierId!),
@@ -39,7 +39,7 @@ export function useCarrierDetail(carrierId: number | null) {
 }
 
 // Compare carriers hook
-export function useCompareCarriers(carrierIds: number[]) {
+export function useCompareCarriers(carrierIds: api.CarrierId[]) {
   return useQuery({
     queryKey: ['carriers', 'compare', carrierIds],
     queryFn: () => api.compareCarriers(carrierIds),
@@ -59,7 +59,7 @@ export function useProductLines() {
 export function useFilings(options?: { 
   search?: string; 
   status?: string; 
-  carrierId?: number;
+  carrierId?: api.CarrierId;
   limit?: number;
 }) {
   return useQuery({
@@ -85,7 +85,7 @@ export function useMonthlyTrends() {
 }
 
 // Carrier history hook
-export function useCarrierHistory(carrierId: number | null) {
+export function useCarrierHistory(carrierId: api.CarrierId | null) {
   return useQuery({
     queryKey: ['carriers', carrierId, 'history'],
     queryFn: () => api.getCarrierHistory(carrierId!),

@@ -13,19 +13,26 @@ import {
   carrierCumulativeMetrics, 
   carrierProductCumulativeMetrics, 
   statewideSummary,
-  stgCarriers,
   stgFilings,
   classificationSummary,
-  monthlyMarketTrend,
-  carrierMonthlyHistory
 } from './db/schema';
-import { desc, eq, inArray, ilike, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 
 const app = express();
 const PORT = process.env.API_PORT || 3001;
 
 app.use(cors());
 app.use(express.json());
+
+async function getLatestCarrierMetricsDate() {
+  const latest = await db
+    .select({ asOfDate: carrierCumulativeMetrics.asOfDate })
+    .from(carrierCumulativeMetrics)
+    .orderBy(desc(carrierCumulativeMetrics.asOfDate))
+    .limit(1);
+
+  return latest[0]?.asOfDate ?? null;
+}
 
 // Health check
 app.get('/api/health', async (_req, res) => {
@@ -58,38 +65,38 @@ app.get('/api/carriers', async (req, res) => {
   try {
     const search = req.query.search as string | undefined;
     const limit = parseInt(req.query.limit as string) || 50;
-    
-    let query = db
+    const latestAsOfDate = await getLatestCarrierMetricsDate();
+
+    if (!latestAsOfDate) {
+      return res.json([]);
+    }
+
+    const conditions = [eq(carrierCumulativeMetrics.asOfDate, latestAsOfDate)];
+    if (search) {
+      conditions.push(ilike(carrierCumulativeMetrics.companyName, `%${search}%`));
+    }
+
+    const carriers = await db
       .select({
-        carrierId: carrierCumulativeMetrics.id, // Use serial id for routing
+        carrierId: carrierCumulativeMetrics.carrierId,
         companyName: carrierCumulativeMetrics.companyName,
+        asOfDate: carrierCumulativeMetrics.asOfDate,
         cumulativeSince2020Pct: carrierCumulativeMetrics.cumulativeSince2020Pct,
         cumulative12moPct: carrierCumulativeMetrics.cumulative12moPct,
+        cumulative24moPct: carrierCumulativeMetrics.cumulative24moPct,
         filingCountTotal: carrierCumulativeMetrics.filingCountTotal,
+        filingCount12mo: carrierCumulativeMetrics.filingCount12mo,
+        filingCount24mo: carrierCumulativeMetrics.filingCount24mo,
         lastFilingDate: carrierCumulativeMetrics.lastFilingDate,
         lastChangePct: carrierCumulativeMetrics.lastChangePct,
+        computedAt: carrierCumulativeMetrics.computedAt,
       })
       .from(carrierCumulativeMetrics)
+      .where(and(...conditions))
       .orderBy(desc(carrierCumulativeMetrics.cumulativeSince2020Pct))
       .limit(limit);
 
-    const carriers = await query;
-    
-    // Filter by search if provided (done in JS for simplicity with aggregation)
-    const filtered = search 
-      ? carriers.filter(c => c.companyName.toLowerCase().includes(search.toLowerCase()))
-      : carriers;
-    
-    // Dedupe by company name (take first occurrence which has highest cumulative)
-    const seen = new Set<string>();
-    const deduped = filtered.filter(c => {
-      const key = c.companyName.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    
-    res.json(deduped);
+    res.json(carriers);
   } catch (error) {
     console.error('Error fetching carriers:', error);
     res.status(500).json({ error: 'Failed to fetch carriers' });
@@ -100,33 +107,33 @@ app.get('/api/carriers', async (req, res) => {
 app.get('/api/carriers/top', async (req, res) => {
   try {
     const limit = parseInt(req.query.limit as string) || 10;
-    
+    const latestAsOfDate = await getLatestCarrierMetricsDate();
+
+    if (!latestAsOfDate) {
+      return res.json([]);
+    }
+
     const carriers = await db
       .select({
-        carrierId: carrierCumulativeMetrics.id, // Use serial id for routing
+        carrierId: carrierCumulativeMetrics.carrierId,
         companyName: carrierCumulativeMetrics.companyName,
+        asOfDate: carrierCumulativeMetrics.asOfDate,
         cumulativeSince2020Pct: carrierCumulativeMetrics.cumulativeSince2020Pct,
         cumulative12moPct: carrierCumulativeMetrics.cumulative12moPct,
         cumulative24moPct: carrierCumulativeMetrics.cumulative24moPct,
         filingCountTotal: carrierCumulativeMetrics.filingCountTotal,
         filingCount12mo: carrierCumulativeMetrics.filingCount12mo,
+        filingCount24mo: carrierCumulativeMetrics.filingCount24mo,
         lastFilingDate: carrierCumulativeMetrics.lastFilingDate,
         lastChangePct: carrierCumulativeMetrics.lastChangePct,
+        computedAt: carrierCumulativeMetrics.computedAt,
       })
       .from(carrierCumulativeMetrics)
+      .where(eq(carrierCumulativeMetrics.asOfDate, latestAsOfDate))
       .orderBy(desc(carrierCumulativeMetrics.cumulativeSince2020Pct))
-      .limit(limit * 2); // Get extra to handle deduplication
-    
-    // Dedupe by company name
-    const seen = new Set<string>();
-    const deduped = carriers.filter(c => {
-      const key = c.companyName.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).slice(0, limit);
-    
-    res.json(deduped);
+      .limit(limit);
+
+    res.json(carriers);
   } catch (error) {
     console.error('Error fetching top carriers:', error);
     res.status(500).json({ error: 'Failed to fetch top carriers' });
@@ -140,60 +147,58 @@ app.get('/api/carriers/compare', async (req, res) => {
     if (!idsParam) {
       return res.status(400).json({ error: 'ids parameter required (comma-separated carrier IDs)' });
     }
-    
-    const carrierIds = idsParam.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id));
-    
+
+    const carrierIds = Array.from(new Set(idsParam.split(',').map(id => id.trim()).filter(Boolean)));
+
     if (carrierIds.length === 0) {
       return res.status(400).json({ error: 'No valid carrier IDs provided' });
     }
-    
+
     if (carrierIds.length > 5) {
       return res.status(400).json({ error: 'Maximum 5 carriers can be compared at once' });
     }
-    
-    // Get carrier metrics by serial id
+
+    const latestAsOfDate = await getLatestCarrierMetricsDate();
+    if (!latestAsOfDate) {
+      return res.json({ carriers: [], marketContext: null, comparedAt: new Date().toISOString() });
+    }
+
     const carriers = await db
       .select()
       .from(carrierCumulativeMetrics)
-      .where(inArray(carrierCumulativeMetrics.id, carrierIds));
-    
-    // Get product-level breakdown for each carrier by company name
-    const companyNames = carriers.map(c => c.companyName);
+      .where(and(
+        eq(carrierCumulativeMetrics.asOfDate, latestAsOfDate),
+        inArray(carrierCumulativeMetrics.carrierId, carrierIds)
+      ));
+
     const productMetrics = await db
       .select()
       .from(carrierProductCumulativeMetrics)
-      .where(inArray(carrierProductCumulativeMetrics.companyName, companyNames));
-    
+      .where(and(
+        eq(carrierProductCumulativeMetrics.asOfDate, latestAsOfDate),
+        inArray(carrierProductCumulativeMetrics.carrierId, carrierIds)
+      ));
+
     // Get market summary for context
     const marketSummary = await db
       .select()
       .from(statewideSummary)
       .orderBy(desc(statewideSummary.asOfDate))
       .limit(1);
-    
-    // Dedupe carriers by ID (take latest)
-    const carrierMap = new Map<number, typeof carriers[0]>();
-    carriers.forEach(c => {
-      if (c.id && !carrierMap.has(c.id)) {
-        carrierMap.set(c.id, c);
-      }
-    });
-    
-    // Group product metrics by company name
-    const productsByCompany = new Map<string, typeof productMetrics>();
+
+    const productsByCarrierId = new Map<string, typeof productMetrics>();
     productMetrics.forEach(p => {
-      if (p.companyName) {
-        const existing = productsByCompany.get(p.companyName) || [];
+      if (p.carrierId) {
+        const existing = productsByCarrierId.get(p.carrierId) || [];
         existing.push(p);
-        productsByCompany.set(p.companyName, existing);
+        productsByCarrierId.set(p.carrierId, existing);
       }
     });
-    
+
     const result = {
-      carriers: Array.from(carrierMap.values()).map(carrier => ({
+      carriers: carriers.map(carrier => ({
         ...carrier,
-        carrierId: carrier.id, // Return id as carrierId for frontend compatibility
-        products: productsByCompany.get(carrier.companyName) || []
+        products: productsByCarrierId.get(carrier.carrierId) || []
       })),
       marketContext: marketSummary[0] || null,
       comparedAt: new Date().toISOString()
@@ -209,32 +214,40 @@ app.get('/api/carriers/compare', async (req, res) => {
 // Get carrier detail with product breakdown
 app.get('/api/carriers/:id', async (req, res) => {
   try {
-    const carrierId = parseInt(req.params.id);
-    
-    if (isNaN(carrierId)) {
+    const carrierId = req.params.id.trim();
+
+    if (!carrierId) {
       return res.status(400).json({ error: 'Invalid carrier ID' });
     }
-    
-    // Get carrier metrics by serial id
+
+    const latestAsOfDate = await getLatestCarrierMetricsDate();
+    if (!latestAsOfDate) {
+      return res.status(404).json({ error: 'Carrier not found' });
+    }
+
     const carrier = await db
       .select()
       .from(carrierCumulativeMetrics)
-      .where(eq(carrierCumulativeMetrics.id, carrierId))
+      .where(and(
+        eq(carrierCumulativeMetrics.carrierId, carrierId),
+        eq(carrierCumulativeMetrics.asOfDate, latestAsOfDate)
+      ))
       .limit(1);
-    
+
     if (carrier.length === 0) {
       return res.status(404).json({ error: 'Carrier not found' });
     }
-    
-    // Get product-level breakdown by company name
+
     const products = await db
       .select()
       .from(carrierProductCumulativeMetrics)
-      .where(eq(carrierProductCumulativeMetrics.companyName, carrier[0].companyName));
-    
+      .where(and(
+        eq(carrierProductCumulativeMetrics.carrierId, carrierId),
+        eq(carrierProductCumulativeMetrics.asOfDate, latestAsOfDate)
+      ));
+
     res.json({
       ...carrier[0],
-      carrierId: carrier[0].id, // Return id as carrierId for frontend compatibility
       products
     });
   } catch (error) {
@@ -246,11 +259,17 @@ app.get('/api/carriers/:id', async (req, res) => {
 // Get available product lines
 app.get('/api/products', async (_req, res) => {
   try {
+    const latestAsOfDate = await getLatestCarrierMetricsDate();
+    if (!latestAsOfDate) {
+      return res.json([]);
+    }
+
     const products = await db
       .selectDistinct({ productLine: carrierProductCumulativeMetrics.productLine })
       .from(carrierProductCumulativeMetrics)
+      .where(eq(carrierProductCumulativeMetrics.asOfDate, latestAsOfDate))
       .orderBy(carrierProductCumulativeMetrics.productLine);
-    
+
     res.json(products.map(p => p.productLine).filter(Boolean));
   } catch (error) {
     console.error('Error fetching products:', error);
@@ -276,12 +295,29 @@ app.get('/api/classifications', async (_req, res) => {
 // Get monthly market trend
 app.get('/api/trends/monthly', async (_req, res) => {
   try {
-    const trends = await db
-      .select()
-      .from(monthlyMarketTrend)
-      .orderBy(monthlyMarketTrend.month);
-    
-    res.json(trends);
+    const trends = await db.execute(sql`
+      SELECT
+        DATE_TRUNC('month', date_received)::date AS "month",
+        'LA'::text AS "state",
+        ROUND(AVG(final_change_pct), 2) AS "avgApprovedChangePct",
+        COUNT(*)::int AS "filingCount",
+        COUNT(DISTINCT company_name)::int AS "carrierCount",
+        COUNT(*) FILTER (WHERE final_change_pct > 0)::int AS "increaseCount",
+        COUNT(*) FILTER (WHERE final_change_pct < 0)::int AS "decreaseCount",
+        COUNT(*) FILTER (WHERE final_change_pct = 0)::int AS "flatCount",
+        COUNT(*) FILTER (WHERE final_change_pct IS NULL)::int AS "unknownCount",
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE final_change_pct > 0) /
+          NULLIF(COUNT(*) FILTER (WHERE final_change_pct IS NOT NULL), 0),
+          1
+        ) AS "pctIncreasing"
+      FROM silver.stg_filings
+      WHERE date_received IS NOT NULL
+      GROUP BY DATE_TRUNC('month', date_received)
+      ORDER BY "month"
+    `);
+
+    res.json(trends.rows);
   } catch (error) {
     console.error('Error fetching monthly trends:', error);
     res.status(500).json({ error: 'Failed to fetch monthly trends' });
@@ -291,36 +327,68 @@ app.get('/api/trends/monthly', async (_req, res) => {
 // Get carrier history (time series)
 app.get('/api/carriers/:id/history', async (req, res) => {
   try {
-    const carrierId = parseInt(req.params.id);
-    
-    if (isNaN(carrierId)) {
+    const carrierId = req.params.id.trim();
+
+    if (!carrierId) {
       return res.status(400).json({ error: 'Invalid carrier ID' });
     }
-    
-    // First get the carrier name from cumulative metrics by serial id
+
+    const latestAsOfDate = await getLatestCarrierMetricsDate();
+    if (!latestAsOfDate) {
+      return res.status(404).json({ error: 'Carrier not found' });
+    }
+
     const carrier = await db
       .select({ companyName: carrierCumulativeMetrics.companyName })
       .from(carrierCumulativeMetrics)
-      .where(eq(carrierCumulativeMetrics.id, carrierId))
+      .where(and(
+        eq(carrierCumulativeMetrics.carrierId, carrierId),
+        eq(carrierCumulativeMetrics.asOfDate, latestAsOfDate)
+      ))
       .limit(1);
-    
+
     if (carrier.length === 0) {
       return res.status(404).json({ error: 'Carrier not found' });
     }
-    
+
     const companyName = carrier[0].companyName;
-    
-    // Get the history by company name
-    const history = await db
-      .select()
-      .from(carrierMonthlyHistory)
-      .where(eq(carrierMonthlyHistory.companyName, companyName))
-      .orderBy(carrierMonthlyHistory.month);
-    
+
+    const history = await db.execute(sql`
+      WITH monthly_changes AS (
+        SELECT
+          company_name,
+          DATE_TRUNC('month', date_received)::date AS month,
+          COUNT(*)::int AS filing_count,
+          AVG(final_change_pct) FILTER (WHERE final_change_pct IS NOT NULL) AS avg_change_pct
+        FROM silver.stg_filings
+        WHERE company_name = ${companyName}
+          AND product_line = 'Homeowners'
+          AND date_received >= DATE '2020-01-01'
+          AND date_received IS NOT NULL
+        GROUP BY company_name, DATE_TRUNC('month', date_received)
+      )
+      SELECT
+        company_name AS "companyName",
+        month AS "month",
+        filing_count AS "filingCount",
+        ROUND(avg_change_pct, 2) AS "avgChangePct",
+        ROUND(
+          SUM(COALESCE(avg_change_pct, 0)) OVER (
+            PARTITION BY company_name
+            ORDER BY month
+            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+          ),
+          2
+        ) AS "cumulativePct",
+        'LA'::text AS "state"
+      FROM monthly_changes
+      ORDER BY "month"
+    `);
+
     res.json({
       carrierId,
       companyName,
-      history
+      history: history.rows
     });
   } catch (error) {
     console.error('Error fetching carrier history:', error);
@@ -336,9 +404,28 @@ app.get('/api/filings', async (req, res) => {
     const carrierId = req.query.carrierId as string | undefined;
     const limit = parseInt(req.query.limit as string) || 50;
     const offset = parseInt(req.query.offset as string) || 0;
-    
-    // Build query - get filings ordered by date_received (most recent first)
-    let filings = await db
+
+    const conditions = [];
+    if (carrierId) {
+      conditions.push(eq(stgFilings.carrierId, carrierId));
+    }
+    if (search) {
+      const pattern = `%${search}%`;
+      conditions.push(or(
+        ilike(stgFilings.companyName, pattern),
+        ilike(stgFilings.description, pattern),
+        ilike(stgFilings.serffTrackingNumber, pattern),
+        ilike(stgFilings.filingNumber, pattern),
+        ilike(stgFilings.productLine, pattern)
+      ));
+    }
+    if (status && status !== 'all') {
+      conditions.push(ilike(stgFilings.filingStatus, `%${status}%`));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const filings = await db
       .select({
         id: stgFilings.id,
         filingNumber: stgFilings.filingNumber,
@@ -356,41 +443,26 @@ app.get('/api/filings', async (req, res) => {
         finalChangePct: stgFilings.finalChangePct,
         policyholdersAffected: stgFilings.policyholdersAffected,
         filingStatus: stgFilings.filingStatus,
+        sourceFile: stgFilings.sourceFile,
         sourceUrl: stgFilings.sourceUrl,
         productLine: stgFilings.productLine,
       })
       .from(stgFilings)
+      .where(whereClause)
       .orderBy(desc(stgFilings.dateReceived))
-      .limit(limit + 1) // Get one extra to check if there's more
+      .limit(limit + 1)
       .offset(offset);
-    
-    // Filter in JS for flexibility (could optimize with SQL later)
-    if (search) {
-      const searchLower = search.toLowerCase();
-      filings = filings.filter(f => 
-        f.companyName?.toLowerCase().includes(searchLower) ||
-        f.description?.toLowerCase().includes(searchLower) ||
-        f.serffTrackingNumber?.toLowerCase().includes(searchLower)
-      );
-    }
-    
-    if (status && status !== 'all') {
-      filings = filings.filter(f => f.filingStatus?.includes(status));
-    }
-    
-    // Check if there's more
+
     const hasMore = filings.length > limit;
-    if (hasMore) {
-      filings = filings.slice(0, limit);
-    }
-    
-    // Get total count
+    const pageRows = hasMore ? filings.slice(0, limit) : filings;
+
     const totalResult = await db
       .select({ count: sql<number>`count(*)` })
-      .from(stgFilings);
-    
+      .from(stgFilings)
+      .where(whereClause);
+
     res.json({
-      filings,
+      filings: pageRows,
       total: Number(totalResult[0]?.count || 0),
       hasMore,
     });

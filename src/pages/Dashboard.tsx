@@ -15,7 +15,7 @@ export default function Dashboard() {
 
   // Derive stats from market summary
   const avgIncrease = marketSummary?.avgChange12moPct 
-    ? `${parseFloat(marketSummary.avgChange12moPct).toFixed(1)}%`
+    ? formatPercent(marketSummary.avgChange12moPct)
     : '—';
   const totalCarriers = marketSummary?.totalCarriers?.toString() || '—';
   const totalFilings = marketSummary?.totalFilings?.toLocaleString() || '—';
@@ -76,7 +76,7 @@ export default function Dashboard() {
                 {loadingMarket ? (
                   <span className="animate-pulse bg-[#f5f1eb] rounded h-10 w-24 inline-block" />
                 ) : (
-                  `+${avgIncrease}`
+                  avgIncrease
                 )}
               </div>
               <div className="text-[#2d2926]/50">Approved rate changes</div>
@@ -107,7 +107,7 @@ export default function Dashboard() {
                   totalFilings
                 )}
               </div>
-              <div className="text-[#2d2926]/50">Rate filings</div>
+              <div className="text-[#2d2926]/50">Homeowners filings in analysis</div>
             </div>
           </div>
         </div>

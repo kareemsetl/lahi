@@ -2,10 +2,10 @@
  * Drizzle Schema - Maps to existing lahi_db medallion architecture
  * 
  * IMPORTANT: This schema must match the actual PostgreSQL tables exactly.
- * Last synced: 2026-03-22
+ * Last synced: 2026-03-28
  */
 
-import { pgTable, pgSchema, serial, text, integer, numeric, date, timestamp, uuid, boolean, bigint } from 'drizzle-orm/pg-core';
+import { pgSchema, serial, text, integer, numeric, date, timestamp, uuid, boolean, bigint } from 'drizzle-orm/pg-core';
 
 // Define schemas
 export const silver = pgSchema('silver');
@@ -32,7 +32,7 @@ export const stgCarriers = silver.table('stg_carriers', {
 //             state, line_of_business, filing_type, filing_provision, description, date_received, action_date,
 //             effective_date_new, effective_date_renewal, requested_change_pct, final_change_pct,
 //             requested_impact_dollars, final_impact_dollars, policyholders_affected, filing_status,
-//             source_url, source_hash, created_at, updated_at, product_line
+//             source_file, source_url, source_hash, created_at, updated_at, product_line
 export const stgFilings = silver.table('stg_filings', {
   id: serial('id').primaryKey(),
   filingNumber: text('filing_number').notNull(),
@@ -55,6 +55,7 @@ export const stgFilings = silver.table('stg_filings', {
   finalImpactDollars: numeric('final_impact_dollars'),
   policyholdersAffected: integer('policyholders_affected'),
   filingStatus: text('filing_status'),
+  sourceFile: text('source_file'),
   sourceUrl: text('source_url'),
   sourceHash: text('source_hash'),
   createdAt: timestamp('created_at').defaultNow(),

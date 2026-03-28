@@ -4,7 +4,7 @@
  */
 
 import { useParams, Link } from 'react-router-dom';
-import { useCarrierDetail, useCarrierHistory } from '../api/hooks';
+import { useCarrierDetail, useCarrierHistory, useMarketSummary } from '../api/hooks';
 import { formatPercent, formatDate, parsePercent } from '../api/client';
 import {
   XAxis,
@@ -18,9 +18,10 @@ import {
 
 export default function CarrierDetail() {
   const { carrierId } = useParams<{ carrierId: string }>();
-  const carrierIdNum = carrierId ? parseInt(carrierId) : null;
-  const { data: carrier, isLoading, error } = useCarrierDetail(carrierIdNum);
-  const { data: historyData } = useCarrierHistory(carrierIdNum);
+  const carrierIdValue = carrierId ?? null;
+  const { data: carrier, isLoading, error } = useCarrierDetail(carrierIdValue);
+  const { data: historyData } = useCarrierHistory(carrierIdValue);
+  const { data: marketSummary } = useMarketSummary();
 
   if (isLoading) {
     return (
@@ -65,6 +66,10 @@ export default function CarrierDetail() {
   }
 
   const cumulative = parsePercent(carrier.cumulativeSince2020Pct);
+  const premiumDelta = Math.round(2000 * cumulative / 100);
+  const marketAvg12mo = marketSummary?.avgChange12moPct
+    ? parsePercent(marketSummary.avgChange12moPct)
+    : null;
 
   // Use real history data if available, otherwise generate approximate
   const cumulativeHistory = historyData?.history?.length 
@@ -149,8 +154,8 @@ export default function CarrierDetail() {
           <h3 className="text-xl font-semibold mb-2">Cumulative Rate Impact</h3>
           <p className="text-[#2d2926]/50 text-sm mb-6">
             {historyData?.history?.length 
-              ? 'Rate changes over time from actual filing data'
-              : 'Approximate trajectory (based on current cumulative)'}
+              ? 'Homeowners rate changes over time from actual filing data'
+              : 'Approximate homeowners trajectory (based on current cumulative)'}
           </p>
           <div className="h-[300px]">
             <ResponsiveContainer width="100%" height="100%">
@@ -244,10 +249,11 @@ export default function CarrierDetail() {
                 <span className="text-xl">💰</span> Premium Impact
               </h4>
               <p className="text-[#2d2926]/70 text-sm leading-relaxed">
-                If you've been with {carrier.companyName} since 2020, your base premium has 
-                likely increased by approximately <strong>{cumulative.toFixed(1)}%</strong>. 
-                On a $2,000 annual policy, that's roughly <strong>${Math.round(2000 * cumulative / 100)}</strong> more 
-                per year than you were paying in 2020.
+                If you've been with {carrier.companyName} since 2020, your base premium has
+                likely {cumulative >= 0 ? 'increased' : 'decreased'} by approximately{' '}
+                <strong>{Math.abs(cumulative).toFixed(1)}%</strong>. On a $2,000 annual policy,
+                that's roughly <strong>${Math.abs(premiumDelta)}</strong>{' '}
+                {premiumDelta >= 0 ? 'more' : 'less'} per year than in 2020.
               </p>
             </div>
             <div>
@@ -255,11 +261,19 @@ export default function CarrierDetail() {
                 <span className="text-xl">📊</span> Compared to Market
               </h4>
               <p className="text-[#2d2926]/70 text-sm leading-relaxed">
-                The statewide median cumulative increase is around 40% since 2020. 
-                {cumulative > 40 
-                  ? ` ${carrier.companyName} has increased rates ${(cumulative - 40).toFixed(1)} percentage points more than the median.`
-                  : ` ${carrier.companyName} has increased rates ${(40 - cumulative).toFixed(1)} percentage points less than the median.`
-                }
+                {marketAvg12mo !== null ? (
+                  <>
+                    Across the latest 12-month Louisiana homeowners snapshot, approved filings
+                    averaged <strong>{formatPercent(marketSummary?.avgChange12moPct ?? null)}</strong>.
+                    {' '}The market recorded <strong>{marketSummary?.increases12mo ?? 0}</strong> increases
+                    and <strong>{marketSummary?.decreases12mo ?? 0}</strong> decreases.
+                  </>
+                ) : (
+                  <>
+                    This view compares the carrier's homeowners snapshot to the broader Louisiana
+                    market activity captured in the current dataset.
+                  </>
+                )}
               </p>
             </div>
           </div>
