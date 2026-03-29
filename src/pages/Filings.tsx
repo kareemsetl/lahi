@@ -76,7 +76,8 @@ export default function Filings() {
   const formatPct = (pct: string | null) => {
     if (!pct) return null;
     const num = parseFloat(pct);
-    return { value: num, display: `${num >= 0 ? '+' : ''}${num.toFixed(1)}%` };
+    if (!Number.isFinite(num)) return null;
+    return { value: num, display: num < 0 ? `${pct}%` : `${num >= 0 ? '+' : ''}${num.toFixed(1)}%` };
   };
 
   // Derive filing type label from filing_type or line_of_business
@@ -241,7 +242,7 @@ export default function Filings() {
         </div>
 
         {/* Filters */}
-        <div className="flex flex-wrap gap-4 mb-6">
+        <div className="flex flex-wrap items-start gap-4 mb-6">
           <div className="flex-1 min-w-[280px] relative">
             <input
               type="text"
@@ -451,6 +452,12 @@ export default function Filings() {
             </button>
           </div>
         )}
+
+        <div className="mb-4 flex justify-end">
+          <div className="text-sm text-[#2d2926]/45">
+            {isLoading ? 'Loading results...' : `${totalCount.toLocaleString()} results`}
+          </div>
+        </div>
 
         {/* Filings List */}
         <div className="space-y-4">

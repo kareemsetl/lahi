@@ -2,9 +2,9 @@
  * API Client for LAHI Backend
  */
 
-import type { FilingTaxonomyType, ImpactBadge } from '../lib/filingTaxonomy';
+import type { FilingTaxonomyType, ImpactBadge } from "../lib/filingTaxonomy";
 
-const API_BASE = '/api';
+const API_BASE = "/api";
 
 export type CarrierId = string;
 
@@ -62,7 +62,10 @@ export interface ComparisonResult {
 }
 
 // API functions
-export async function getHealthStatus(): Promise<{ status: string; database: string }> {
+export async function getHealthStatus(): Promise<{
+  status: string;
+  database: string;
+}> {
   const res = await fetch(`${API_BASE}/health`);
   return res.json();
 }
@@ -72,11 +75,14 @@ export async function getMarketSummary(): Promise<MarketSummary | null> {
   return res.json();
 }
 
-export async function getCarriers(options?: { search?: string; limit?: number }): Promise<CarrierMetrics[]> {
+export async function getCarriers(options?: {
+  search?: string;
+  limit?: number;
+}): Promise<CarrierMetrics[]> {
   const params = new URLSearchParams();
-  if (options?.search) params.set('search', options.search);
-  if (options?.limit) params.set('limit', options.limit.toString());
-  
+  if (options?.search) params.set("search", options.search);
+  if (options?.limit) params.set("limit", options.limit.toString());
+
   const res = await fetch(`${API_BASE}/carriers?${params}`);
   return res.json();
 }
@@ -86,18 +92,24 @@ export async function getTopCarriers(limit = 10): Promise<CarrierMetrics[]> {
   return res.json();
 }
 
-export async function compareCarriers(carrierIds: CarrierId[]): Promise<ComparisonResult> {
-  const res = await fetch(`${API_BASE}/carriers/compare?ids=${carrierIds.join(',')}`);
+export async function compareCarriers(
+  carrierIds: CarrierId[],
+): Promise<ComparisonResult> {
+  const res = await fetch(
+    `${API_BASE}/carriers/compare?ids=${carrierIds.join(",")}`,
+  );
   if (!res.ok) {
-    throw new Error('Failed to compare carriers');
+    throw new Error("Failed to compare carriers");
   }
   return res.json();
 }
 
-export async function getCarrierDetail(carrierId: CarrierId): Promise<CarrierWithProducts> {
+export async function getCarrierDetail(
+  carrierId: CarrierId,
+): Promise<CarrierWithProducts> {
   const res = await fetch(`${API_BASE}/carriers/${carrierId}`);
   if (!res.ok) {
-    throw new Error('Carrier not found');
+    throw new Error("Carrier not found");
   }
   return res.json();
 }
@@ -115,18 +127,18 @@ export function parsePercent(value: string | null): number {
 
 // Format percent for display
 export function formatPercent(value: string | null, showSign = true): string {
-  if (!value) return 'N/A';
+  if (!value) return "N/A";
   const num = parseFloat(value);
-  const sign = showSign && num > 0 ? '+' : '';
+  const sign = showSign && num > 0 ? "+" : "";
   return `${sign}${num.toFixed(1)}%`;
 }
 
 // Format date for display
 export function formatDate(dateStr: string | null): string {
-  if (!dateStr) return 'N/A';
-  return new Date(dateStr).toLocaleDateString('en-US', {
-    month: 'short',
-    year: 'numeric'
+  if (!dateStr) return "N/A";
+  return new Date(dateStr).toLocaleDateString("en-US", {
+    month: "short",
+    year: "numeric",
   });
 }
 
@@ -177,7 +189,7 @@ export interface CarrierHistoryResponse {
 export async function getClassifications(): Promise<ClassificationSummary[]> {
   const res = await fetch(`${API_BASE}/classifications`);
   if (!res.ok) {
-    throw new Error('Failed to fetch classifications');
+    throw new Error("Failed to fetch classifications");
   }
   return res.json();
 }
@@ -186,16 +198,18 @@ export async function getClassifications(): Promise<ClassificationSummary[]> {
 export async function getMonthlyTrends(): Promise<MonthlyTrend[]> {
   const res = await fetch(`${API_BASE}/trends/monthly`);
   if (!res.ok) {
-    throw new Error('Failed to fetch monthly trends');
+    throw new Error("Failed to fetch monthly trends");
   }
   return res.json();
 }
 
 // Get carrier history
-export async function getCarrierHistory(carrierId: CarrierId): Promise<CarrierHistoryResponse> {
+export async function getCarrierHistory(
+  carrierId: CarrierId,
+): Promise<CarrierHistoryResponse> {
   const res = await fetch(`${API_BASE}/carriers/${carrierId}/history`);
   if (!res.ok) {
-    throw new Error('Failed to fetch carrier history');
+    throw new Error("Failed to fetch carrier history");
   }
   return res.json();
 }
@@ -229,11 +243,11 @@ export interface Filing {
   createdAt: string | null;
   updatedAt: string | null;
   productLine: string | null;
-  primaryImpactType: Exclude<FilingTaxonomyType, 'flat'>;
+  primaryImpactType: Exclude<FilingTaxonomyType, "flat">;
   impactBadges: ImpactBadge[];
   impactSummary: string;
   effectiveDateLabel: string | null;
-  changeDirection: 'increase' | 'decrease' | 'flat' | 'unclear';
+  changeDirection: "increase" | "decrease" | "flat" | "unclear";
   isRateChange: boolean;
   isShadowIncrease: boolean;
 }
@@ -245,29 +259,31 @@ export interface FilingsResponse {
 }
 
 // Get filings
-export async function getFilings(options?: { 
-  search?: string; 
-  status?: string; 
-  type?: Exclude<FilingTaxonomyType, 'flat'>;
+export async function getFilings(options?: {
+  search?: string;
+  status?: string;
+  type?: Exclude<FilingTaxonomyType, "flat">;
   excludeStatuses?: string[];
-  excludeTypes?: Exclude<FilingTaxonomyType, 'flat'>[];
+  excludeTypes?: Exclude<FilingTaxonomyType, "flat">[];
   carrierId?: CarrierId;
   limit?: number;
   offset?: number;
 }): Promise<FilingsResponse> {
   const params = new URLSearchParams();
-  if (options?.search) params.set('search', options.search);
-  if (options?.status) params.set('status', options.status);
-  if (options?.type) params.set('type', options.type);
-  if (options?.excludeStatuses?.length) params.set('excludeStatus', options.excludeStatuses.join(','));
-  if (options?.excludeTypes?.length) params.set('excludeType', options.excludeTypes.join(','));
-  if (options?.carrierId) params.set('carrierId', options.carrierId.toString());
-  if (options?.limit) params.set('limit', options.limit.toString());
-  if (options?.offset) params.set('offset', options.offset.toString());
-  
+  if (options?.search) params.set("search", options.search);
+  if (options?.status) params.set("status", options.status);
+  if (options?.type) params.set("type", options.type);
+  if (options?.excludeStatuses?.length)
+    params.set("excludeStatus", options.excludeStatuses.join(","));
+  if (options?.excludeTypes?.length)
+    params.set("excludeType", options.excludeTypes.join(","));
+  if (options?.carrierId) params.set("carrierId", options.carrierId.toString());
+  if (options?.limit) params.set("limit", options.limit.toString());
+  if (options?.offset) params.set("offset", options.offset.toString());
+
   const res = await fetch(`${API_BASE}/filings?${params}`);
   if (!res.ok) {
-    throw new Error('Failed to fetch filings');
+    throw new Error("Failed to fetch filings");
   }
   return res.json();
 }

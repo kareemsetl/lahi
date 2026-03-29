@@ -47,10 +47,12 @@ function CarrierSelector({
     }
 
     setIsSearching(true);
-    getCarriers({ limit: 8 })
+    getCarriers({ limit: 2000 })
       .then((carriers) => {
         if (cancelled) return;
-        setDefaultSuggestions(carriers);
+        setDefaultSuggestions(
+          [...carriers].sort((a, b) => a.companyName.localeCompare(b.companyName)),
+        );
       })
       .catch((err) => {
         console.error('Failed to load suggestions:', err);
@@ -75,9 +77,13 @@ function CarrierSelector({
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const carriers = await getCarriers({ search, limit: 10 });
+        const carriers = await getCarriers({ search, limit: 2000 });
         // Filter out already selected
-        setResults(carriers.filter(c => !selectedIds.includes(c.carrierId)));
+        setResults(
+          carriers
+            .filter(c => !selectedIds.includes(c.carrierId))
+            .sort((a, b) => a.companyName.localeCompare(b.companyName)),
+        );
       } catch (err) {
         console.error('Search failed:', err);
       } finally {
@@ -127,30 +133,43 @@ function CarrierSelector({
 
       {/* Search results dropdown */}
       {showResults && (
-        <div className="absolute z-10 w-full mt-2 bg-white rounded-xl border border-[#e8e3dc] shadow-lg overflow-hidden">
+        <div className="absolute z-10 w-full mt-2 bg-white rounded-2xl border border-[#e8e3dc] shadow-lg overflow-hidden">
           <div className="px-4 pt-3 pb-2 text-xs font-medium text-[#2d2926]/40 uppercase tracking-wide border-b border-[#f5f1eb]">
-            {search.length >= 2 ? 'Matching carriers' : 'Suggested carriers'}
+            {search.length >= 2 ? `Matching carriers (${results.length})` : `All carriers (${results.length})`}
           </div>
-          {results.map(carrier => (
-            <button
-              key={carrier.carrierId}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                handleSelect(carrier);
-              }}
-              className="w-full px-4 py-3 text-left hover:bg-[#f5f1eb] transition-colors flex justify-between items-center"
-            >
-              <span className="font-medium">{carrier.companyName}</span>
-              <span className={`text-sm font-semibold ${
-                parsePercent(carrier.cumulativeSince2020Pct) > 80 ? 'text-[#e67e5a]' :
-                parsePercent(carrier.cumulativeSince2020Pct) > 50 ? 'text-[#c4a77d]' :
-                'text-[#3d6b59]'
-              }`}>
-                {formatPercent(carrier.cumulativeSince2020Pct)}
-              </span>
-            </button>
-          ))}
+          <div className="max-h-[36rem] overflow-y-auto p-3 grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-4">
+            {results.map(carrier => (
+              <button
+                key={carrier.carrierId}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelect(carrier);
+                }}
+                className="w-full min-h-[110px] rounded-2xl border border-[#e8e3dc] bg-[#faf8f5] px-4 py-3 text-left transition-all hover:-translate-y-0.5 hover:border-[#c4a77d] hover:bg-white hover:shadow-md"
+              >
+                <div className="flex h-full flex-col justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-medium text-[#2d2926] leading-snug line-clamp-3">
+                      {carrier.companyName}
+                    </div>
+                  </div>
+                  <div className="flex items-end justify-between gap-3">
+                    <div className="text-xs text-[#2d2926]/45">
+                      {carrier.filingCountTotal || 0} filings
+                    </div>
+                    <div className={`shrink-0 text-sm font-semibold ${
+                    parsePercent(carrier.cumulativeSince2020Pct) > 80 ? 'text-[#e67e5a]' :
+                    parsePercent(carrier.cumulativeSince2020Pct) > 50 ? 'text-[#c4a77d]' :
+                    'text-[#3d6b59]'
+                    }`}>
+                      {formatPercent(carrier.cumulativeSince2020Pct)}
+                    </div>
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>
