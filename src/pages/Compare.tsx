@@ -207,18 +207,27 @@ function CarrierChip({
 function ComparisonCard({ 
   carrier, 
   color,
-  benchmarkAvg,
-  benchmarkLabel,
+  benchmarks,
   rank
 }: { 
   carrier: CarrierMetrics;
   color: string;
-  benchmarkAvg: number | null;
-  benchmarkLabel: string;
+  benchmarks: Array<{
+    value: number | null;
+    label: string;
+  }>;
   rank?: number;
 }) {
   const cumulative = parsePercent(carrier.cumulativeSince2020Pct);
-  const vsBenchmark = benchmarkAvg !== null ? cumulative - benchmarkAvg : null;
+  const benchmarkChips = benchmarks
+    .map((benchmark) => ({
+      ...benchmark,
+      delta: benchmark.value !== null ? cumulative - benchmark.value : null,
+    }))
+    .filter(
+      (benchmark): benchmark is { value: number; label: string; delta: number } =>
+        benchmark.value !== null && benchmark.delta !== null,
+    );
 
   return (
     <div className="bg-white rounded-2xl border border-[#e8e3dc] overflow-hidden">
@@ -240,13 +249,20 @@ function ComparisonCard({
         </div>
         <div className="text-sm text-[#2d2926]/50 mt-1">Cumulative since 2020</div>
         
-        {vsBenchmark !== null && (
-          <div className={`inline-flex items-center gap-1 mt-3 px-2 py-1 rounded text-xs font-medium ${
-            vsBenchmark > 10 ? 'bg-red-100 text-red-700' :
-            vsBenchmark > 0 ? 'bg-amber-100 text-amber-700' :
-            'bg-green-100 text-green-700'
-          }`}>
-            {vsBenchmark > 0 ? '↑' : '↓'} {Math.abs(vsBenchmark).toFixed(1)}% {benchmarkLabel}
+        {benchmarkChips.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {benchmarkChips.map((benchmark) => (
+              <div
+                key={benchmark.label}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-xs font-medium ${
+                  benchmark.delta > 10 ? 'bg-red-100 text-red-700' :
+                  benchmark.delta > 0 ? 'bg-amber-100 text-amber-700' :
+                  'bg-green-100 text-green-700'
+                }`}
+              >
+                {benchmark.delta > 0 ? '↑' : '↓'} {Math.abs(benchmark.delta).toFixed(1)}% {benchmark.label}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -296,6 +312,7 @@ export default function Compare() {
   const [selectedCarriers, setSelectedCarriers] = useState<CarrierMetrics[]>([]);
   const [comparison, setComparison] = useState<ComparisonResult | null>(null);
   const [marketSummary, setMarketSummary] = useState<MarketSummary | null>(null);
+  const [stateAverageCumulative, setStateAverageCumulative] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -305,6 +322,24 @@ export default function Compare() {
   // Load market summary on mount
   useEffect(() => {
     getMarketSummary().then(setMarketSummary).catch(console.error);
+    getCarriers({ limit: 2000 })
+      .then((carriers) => {
+        const cumulativeValues = carriers
+          .map((carrier) => parsePercent(carrier.cumulativeSince2020Pct))
+          .filter((value) => Number.isFinite(value));
+
+        if (cumulativeValues.length === 0) {
+          setStateAverageCumulative(null);
+          return;
+        }
+
+        setStateAverageCumulative(
+          cumulativeValues.reduce((sum, value) => sum + value, 0) / cumulativeValues.length
+        );
+      })
+      .catch((err) => {
+        console.error('Failed to load statewide carrier average:', err);
+      });
   }, []);
 
   useEffect(() => {
@@ -518,8 +553,10 @@ export default function Compare() {
                   key={carrier.carrierId}
                   carrier={carrier}
                   color={colors[selectedCarriers.findIndex(c => c.carrierId === carrier.carrierId)]}
-                  benchmarkAvg={selectedAverage}
-                  benchmarkLabel="vs selected avg"
+                  benchmarks={[
+                    { value: selectedAverage, label: 'vs selected avg' },
+                    { value: stateAverageCumulative, label: 'vs state avg' },
+                  ]}
                   rank={i + 1}
                 />
               ))}

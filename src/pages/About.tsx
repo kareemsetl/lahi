@@ -5,32 +5,87 @@
 export default function About() {
   return (
     <div className="px-6 py-12">
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-5xl mx-auto">
         {/* Header */}
         <div className="mb-16">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#3d6b59]/10 px-4 py-2 text-sm text-[#3d6b59] mb-5">
+            <span className="h-2 w-2 rounded-full bg-[#3d6b59]" />
+            Methodology and scope
+          </div>
           <h1 className="text-4xl font-semibold mb-4">About LAHI</h1>
-          <p className="text-[#2d2926]/60 text-xl">
-            Making Louisiana insurance data accessible and understandable.
+          <p className="max-w-3xl text-xl leading-relaxed text-[#2d2926]/60">
+            LAHI helps Louisiana homeowners understand insurance filings in plain English.
+            The goal is not to overwhelm you with regulatory detail. It is to surface the changes
+            most likely to affect what you pay, what is covered, and whether your home still qualifies.
           </p>
         </div>
 
-        {/* Mission */}
+        {/* What this site is for */}
         <section className="mb-16">
-          <div className="bg-[#3d6b59] text-white rounded-3xl p-12">
-            <h2 className="text-2xl font-semibold mb-4">Our Mission</h2>
-            <p className="text-white/80 text-lg leading-relaxed">
-              Louisiana homeowners face some of the highest insurance rates in the nation, 
-              and the situation is getting worse every year. We believe transparency is the 
-              first step toward fixing a broken market. LAHI tracks every rate filing, 
-              calculates cumulative impacts, and presents the data in a way that anyone can understand.
-            </p>
+          <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+            <div className="rounded-3xl border border-[#e8e3dc] bg-white p-10">
+              <h2 className="text-2xl font-semibold mb-4">What LAHI is designed to answer</h2>
+              <div className="space-y-4 text-[#2d2926]/70 leading-relaxed">
+                <p>Most filing databases tell you that a filing exists. LAHI tries to tell you why it matters.</p>
+                <p>
+                  A homeowner usually needs fast answers to a few practical questions: Is my carrier pushing
+                  prices up or down? Are deductibles changing? Is coverage narrowing? Are underwriting rules
+                  getting stricter?
+                </p>
+                <p>
+                  That is why LAHI emphasizes homeowner impact categories and plain-language summaries rather
+                  than raw filing jargon alone.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-3xl bg-[#f5f1eb] p-10">
+              <h3 className="text-lg font-semibold mb-4">The core signals we surface</h3>
+              <ul className="space-y-3 text-sm text-[#2d2926]/70">
+                <li><strong className="text-[#2d2926]">Price:</strong> requested and approved rate movement</li>
+                <li><strong className="text-[#2d2926]">Deductibles:</strong> changes that can raise out-of-pocket costs</li>
+                <li><strong className="text-[#2d2926]">Coverage:</strong> restrictions, exclusions, or expansions</li>
+                <li><strong className="text-[#2d2926]">Eligibility:</strong> tighter or looser underwriting standards</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        {/* What homeowners should know */}
+        <section className="mb-16">
+          <h2 className="text-2xl font-semibold mb-8">What matters most in a filing</h2>
+
+          <div className="grid gap-6 md:grid-cols-3">
+            <div className="rounded-2xl border border-[#e8e3dc] bg-white p-8">
+              <h3 className="text-lg font-semibold mb-3">Headline rates are not the whole story</h3>
+              <p className="text-[#2d2926]/60 leading-relaxed">
+                A filing can look mild on the surface and still worsen the policy by increasing deductibles,
+                narrowing roof or wind treatment, or adding stricter eligibility rules.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[#e8e3dc] bg-white p-8">
+              <h3 className="text-lg font-semibold mb-3">Timing matters</h3>
+              <p className="text-[#2d2926]/60 leading-relaxed">
+                A filing may be received on one date, approved later, and only affect new business or renewals
+                after that. LAHI tries to preserve that timing context where the filing surfaces it.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-[#e8e3dc] bg-white p-8">
+              <h3 className="text-lg font-semibold mb-3">Compounding matters too</h3>
+              <p className="text-[#2d2926]/60 leading-relaxed">
+                Multiple approved changes do not simply add together. Over time, cumulative movement can be
+                meaningfully larger than a quick mental estimate.
+              </p>
+            </div>
           </div>
         </section>
 
         {/* How it works */}
         <section className="mb-16">
-          <h2 className="text-2xl font-semibold mb-8">How We Calculate Cumulative Rates</h2>
-          
+          <h2 className="text-2xl font-semibold mb-8">How the analysis works</h2>
+
           <div className="space-y-6">
             <div className="bg-white rounded-2xl border border-[#e8e3dc] p-8">
               <div className="flex items-start gap-4">
@@ -38,11 +93,10 @@ export default function About() {
                   1
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold mb-2">We pull every rate filing</h3>
+                  <h3 className="text-lg font-semibold mb-2">We collect and normalize filing records</h3>
                   <p className="text-[#2d2926]/60">
-                    Insurance companies must file rate changes with the Louisiana Department 
-                    of Insurance through SERFF (System for Electronic Rates & Forms Filing). 
-                    We monitor these filings daily.
+                    We ingest Louisiana filing records into a structured dataset so that carrier names,
+                    dates, surfaced rate changes, and related filing details can be compared consistently.
                   </p>
                 </div>
               </div>
@@ -54,14 +108,13 @@ export default function About() {
                   2
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold mb-2">We compound the increases</h3>
+                  <h3 className="text-lg font-semibold mb-2">We calculate cumulative rate movement</h3>
                   <p className="text-[#2d2926]/60">
-                    Unlike simple addition, we apply each rate change to the already-increased 
-                    premium. If your rate goes up 10% then 15%, you don't pay 25% more — 
-                    you pay 26.5% more. This reflects reality.
+                    Instead of simply adding percentages, we compound sequential changes to better reflect
+                    how repeated rate movement affects the premium base over time.
                   </p>
                   <div className="mt-4 p-4 bg-[#f5f1eb] rounded-xl font-mono text-sm">
-                    cumulative = (1 + r₁) × (1 + r₂) × ... × (1 + rₙ) - 1
+                    cumulative = (1 + r1) * (1 + r2) * ... * (1 + rn) - 1
                   </div>
                 </div>
               </div>
@@ -73,11 +126,11 @@ export default function About() {
                   3
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold mb-2">We track by effective date</h3>
+                  <h3 className="text-lg font-semibold mb-2">We classify filings by homeowner impact</h3>
                   <p className="text-[#2d2926]/60">
-                    We use the actual effective date of each rate change, not when it was 
-                    filed or approved. This gives an accurate picture of when rates actually 
-                    changed for policyholders.
+                    We use first-pass rules to identify likely price changes, deductible changes, coverage
+                    restrictions, and underwriting changes. Those labels are there to help users prioritize
+                    review, not to replace reading the filing itself.
                   </p>
                 </div>
               </div>
@@ -89,10 +142,11 @@ export default function About() {
                   4
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold mb-2">We present it clearly</h3>
+                  <h3 className="text-lg font-semibold mb-2">We preserve timing and filing context</h3>
                   <p className="text-[#2d2926]/60">
-                    No insurance jargon, no hidden complexity. Just clear numbers and 
-                    visualizations that show the real impact on Louisiana homeowners.
+                    When surfaced in the source data, LAHI distinguishes between filing dates, action dates,
+                    and likely effective dates for new business or renewals so homeowners can better judge
+                    when a change may matter.
                   </p>
                 </div>
               </div>
@@ -103,31 +157,16 @@ export default function About() {
         {/* Data Sources */}
         <section className="mb-16">
           <h2 className="text-2xl font-semibold mb-8">Data Sources</h2>
-          
-          <div className="grid grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
-              <h3 className="font-semibold mb-2">SERFF Filing Access</h3>
-              <p className="text-sm text-[#2d2926]/60 mb-4">
-                Official rate filings from the Louisiana Department of Insurance.
-              </p>
-              <a 
-                href="https://filingaccess.serff.com/sfa/home/LA" 
-                target="_blank" 
-                rel="noopener noreferrer"
-                className="text-[#3d6b59] text-sm hover:underline"
-              >
-                filingaccess.serff.com →
-              </a>
-            </div>
 
+          <div className="grid gap-6 md:grid-cols-2">
             <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
-              <h3 className="font-semibold mb-2">Louisiana Dept. of Insurance</h3>
-              <p className="text-sm text-[#2d2926]/60 mb-4">
-                Regulatory information and consumer resources.
+              <h3 className="font-semibold mb-2">Louisiana Department of Insurance</h3>
+              <p className="text-sm text-[#2d2926]/60 mb-4 leading-relaxed">
+                Primary regulatory context, public-facing insurance information, and related Louisiana market materials.
               </p>
-              <a 
-                href="https://www.ldi.la.gov" 
-                target="_blank" 
+              <a
+                href="https://www.ldi.la.gov"
+                target="_blank"
                 rel="noopener noreferrer"
                 className="text-[#3d6b59] text-sm hover:underline"
               >
@@ -136,28 +175,14 @@ export default function About() {
             </div>
 
             <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
-              <h3 className="font-semibold mb-2">NAIC Consumer Information</h3>
-              <p className="text-sm text-[#2d2926]/60 mb-4">
-                National insurance carrier data and complaint ratios.
-              </p>
-              <a 
-                href="https://content.naic.org/cis_consumer_information.htm" 
-                target="_blank" 
-                rel="noopener noreferrer"
-                className="text-[#3d6b59] text-sm hover:underline"
-              >
-                naic.org →
-              </a>
-            </div>
-
-            <div className="bg-white rounded-2xl border border-[#e8e3dc] p-6">
               <h3 className="font-semibold mb-2">Public Records</h3>
-              <p className="text-sm text-[#2d2926]/60 mb-4">
-                Additional context from LDI press releases and public filings.
+              <p className="text-sm text-[#2d2926]/60 mb-4 leading-relaxed">
+                Additional context from public filings, notices, and related materials that help interpret what
+                carriers are changing and when those changes may take effect.
               </p>
-              <a 
-                href="http://www.ldi.la.gov/public-records" 
-                target="_blank" 
+              <a
+                href="http://www.ldi.la.gov/public-records"
+                target="_blank"
                 rel="noopener noreferrer"
                 className="text-[#3d6b59] text-sm hover:underline"
               >
@@ -170,36 +195,43 @@ export default function About() {
         {/* Limitations */}
         <section className="mb-16">
           <h2 className="text-2xl font-semibold mb-8">Important Notes</h2>
-          
+
           <div className="bg-[#f5f1eb] rounded-2xl p-8">
             <ul className="space-y-4 text-[#2d2926]/70">
               <li className="flex items-start gap-3">
                 <span className="text-[#c4a77d] font-bold">•</span>
                 <span>
-                  <strong>Filed rates ≠ your actual premium.</strong> Your individual premium 
-                  depends on many factors including your home's specifics, claims history, 
+                  <strong>Filed rates do not equal your exact premium.</strong> Your individual premium
+                  depends on many factors including your home's specifics, claims history,
                   and coverage amounts.
                 </span>
               </li>
               <li className="flex items-start gap-3">
                 <span className="text-[#c4a77d] font-bold">•</span>
                 <span>
-                  <strong>We track homeowners insurance only.</strong> Flood insurance is 
+                  <strong>We track homeowners-focused filings only.</strong> Flood insurance is
                   separate (NFIP or private flood) and not included in these calculations.
                 </span>
               </li>
               <li className="flex items-start gap-3">
                 <span className="text-[#c4a77d] font-bold">•</span>
                 <span>
-                  <strong>Some carriers have limited data.</strong> Newer carriers or those 
+                  <strong>Some carriers have limited data.</strong> Newer carriers or those
                   with few filings may not have enough history for meaningful cumulative calculations.
                 </span>
               </li>
               <li className="flex items-start gap-3">
                 <span className="text-[#c4a77d] font-bold">•</span>
                 <span>
-                  <strong>This is informational only.</strong> LAHI is not licensed to provide 
-                  insurance advice. Consult with a licensed insurance professional for decisions 
+                  <strong>Classification is directional, not final legal interpretation.</strong> Filing labels
+                  help users triage review quickly, but the underlying filing record remains the source of truth.
+                </span>
+              </li>
+              <li className="flex items-start gap-3">
+                <span className="text-[#c4a77d] font-bold">•</span>
+                <span>
+                  <strong>This is informational only.</strong> LAHI is not licensed to provide
+                  insurance advice. Consult with a licensed insurance professional for decisions
                   about your coverage.
                 </span>
               </li>

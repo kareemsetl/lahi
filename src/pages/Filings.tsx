@@ -141,6 +141,7 @@ export default function Filings() {
     defaultExcludedTypes.every((type) => excludedTypes.includes(type));
   const hasActiveFilters = Boolean(
     search ||
+    carrierId ||
     statusFilter !== 'all' ||
     typeFilter !== 'all' ||
     excludedStatuses.length > 0 ||
@@ -154,6 +155,10 @@ export default function Filings() {
       .filter((carrier) => !normalizedSearch || carrier.companyName.toLowerCase().includes(normalizedSearch))
       .sort((a, b) => a.companyName.localeCompare(b.companyName));
   }, [search, searchSuggestions]);
+  const selectedCarrier = useMemo(
+    () => searchSuggestions?.find((carrier) => carrier.carrierId === carrierId) ?? null,
+    [carrierId, searchSuggestions]
+  );
   const showSearchSuggestions = isSearchFocused && carrierSuggestions.length > 0;
 
   const updateSearchParams = (next: {
@@ -162,6 +167,7 @@ export default function Filings() {
     type?: Filing['primaryImpactType'] | 'all';
     excludeStatuses?: string[];
     excludeTypes?: Filing['primaryImpactType'][];
+    carrierId?: string | null;
   }) => {
     const params = new URLSearchParams(searchParams);
 
@@ -170,6 +176,7 @@ export default function Filings() {
     const nextType = next.type ?? typeFilter;
     const nextExcludedStatuses = next.excludeStatuses ?? excludedStatuses;
     const nextExcludedTypes = next.excludeTypes ?? excludedTypes;
+    const nextCarrierId = next.carrierId !== undefined ? next.carrierId : carrierId;
 
     if (nextSearch) params.set('search', nextSearch);
     else params.delete('search');
@@ -185,6 +192,9 @@ export default function Filings() {
 
     if (nextExcludedTypes.length > 0) params.set('excludeType', nextExcludedTypes.join(','));
     else params.delete('excludeType');
+
+    if (nextCarrierId) params.set('carrierId', nextCarrierId);
+    else params.delete('carrierId');
 
     params.delete('filing');
     setSearchParams(params);
@@ -203,14 +213,19 @@ export default function Filings() {
     params.delete('type');
     params.delete('excludeStatus');
     params.set('excludeType', defaultExcludedTypes.join(','));
+    params.delete('carrierId');
     params.delete('filing');
     setSearchParams(params);
   };
 
-  const applySearchSuggestion = (value: string) => {
-    setSearch(value);
-    updateSearchParams({ search: value });
+  const applySearchSuggestion = (carrier: { carrierId: string; companyName: string }) => {
+    setSearch(carrier.companyName);
+    updateSearchParams({ search: carrier.companyName, carrierId: carrier.carrierId });
     setIsSearchFocused(false);
+  };
+
+  const clearSelectedCarrier = () => {
+    updateSearchParams({ carrierId: null });
   };
 
   const openFilingDetail = (filingId: number) => {
@@ -255,7 +270,13 @@ export default function Filings() {
               onChange={(e) => {
                 const nextSearch = e.target.value;
                 setSearch(nextSearch);
-                updateSearchParams({ search: nextSearch });
+                updateSearchParams({
+                  search: nextSearch,
+                  carrierId:
+                    selectedCarrier && nextSearch.trim() !== selectedCarrier.companyName
+                      ? null
+                      : undefined,
+                });
               }}
               className="w-full px-6 py-4 rounded-xl border border-[#e8e3dc] bg-white text-[#2d2926] placeholder-[#2d2926]/40 focus:outline-none focus:border-[#3d6b59] focus:ring-2 focus:ring-[#3d6b59]/10"
             />
@@ -275,7 +296,7 @@ export default function Filings() {
                         type="button"
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          applySearchSuggestion(carrier.companyName);
+                          applySearchSuggestion(carrier);
                         }}
                         className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#f5f1eb] transition-colors"
                       >
@@ -293,6 +314,24 @@ export default function Filings() {
         </div>
 
         <div className="mb-8 space-y-4">
+          {selectedCarrier && (
+            <div>
+              <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-[0.16em] mb-3">
+                Carrier
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={clearSelectedCarrier}
+                  className="rounded-full bg-[#3d6b59] px-4 py-2 text-sm font-medium text-white shadow-sm shadow-[#3d6b59]/20 transition-all hover:bg-[#2d5445]"
+                >
+                  {selectedCarrier.companyName}
+                  <span className="ml-2 text-white/70">×</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="text-xs font-medium text-[#2d2926]/40 uppercase tracking-[0.16em] mb-3">
               Status
@@ -418,7 +457,7 @@ export default function Filings() {
         {hasActiveFilters && (
           <div className="flex flex-wrap items-center gap-3 mb-8">
             <span className="text-sm text-[#2d2926]/50">Active filters:</span>
-            {search && (
+            {search && !selectedCarrier && (
               <span className="px-3 py-1 rounded-full text-xs font-medium bg-[#f5f1eb] text-[#2d2926]/70">
                 Search: {search}
               </span>

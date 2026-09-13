@@ -79,21 +79,6 @@ export const filingClassifications = silver.table('filing_classifications', {
   updatedAt: timestamp('updated_at').defaultNow(),
 });
 
-// Silver layer: Statewide rate impacts (not used in API yet)
-// DB columns: id (uuid), filing_id, carrier_id (uuid), state, effective_date,
-//             requested_change_pct, final_change_pct, source_confidence, created_at
-export const stgRateImpactsStatewide = silver.table('stg_rate_impacts_statewide', {
-  id: uuid('id').primaryKey(),
-  filingId: integer('filing_id'),
-  carrierId: uuid('carrier_id'),
-  state: text('state'),
-  effectiveDate: date('effective_date'),
-  requestedChangePct: numeric('requested_change_pct'),
-  finalChangePct: numeric('final_change_pct'),
-  sourceConfidence: text('source_confidence'),
-  createdAt: timestamp('created_at').defaultNow(),
-});
-
 // ============================================
 // GOLD LAYER - Tables
 // ============================================

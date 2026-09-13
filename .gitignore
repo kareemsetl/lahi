@@ -6,6 +6,10 @@
 # Drizzle
 drizzle/
 
+# ETL data (downloaded at runtime, not committed)
+data/landing/*.xlsx
+data/landing/*.json
+
 # Logs
 logs
 *.log

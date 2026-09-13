@@ -6,7 +6,10 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useClassifications } from "../api/hooks";
-import { filingImpactFilterTypes, getFilingTaxonomyMeta } from "../lib/filingTaxonomy";
+import {
+  filingImpactFilterTypes,
+  getFilingTaxonomyMeta,
+} from "../lib/filingTaxonomy";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 
 const defaultDistributionTypes = filingImpactFilterTypes.filter(
@@ -40,8 +43,9 @@ function CustomPieTooltip({
 export default function Classifications() {
   const navigate = useNavigate();
   const [hoveredType, setHoveredType] = useState<string | null>(null);
-  const [includedDistributionTypes, setIncludedDistributionTypes] =
-    useState<string[]>(defaultDistributionTypes);
+  const [includedDistributionTypes, setIncludedDistributionTypes] = useState<
+    string[]
+  >(defaultDistributionTypes);
   const {
     data: classifications,
     isLoading: loadingClassifications,
@@ -258,7 +262,9 @@ export default function Classifications() {
                         style={{ accentColor: meta.color }}
                       />
                       <span className="text-lg leading-none">{meta.icon}</span>
-                      <span className="text-sm text-[#2d2926]">{meta.label}</span>
+                      <span className="text-sm text-[#2d2926]">
+                        {meta.label}
+                      </span>
                     </label>
                   );
                 })}

@@ -96,8 +96,27 @@ src/
 |----------|-------------|---------|
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@localhost:5432/lahi` |
 | `NODE_ENV` | Environment (development/production) | `development` |
+| `PORT` | API port for deployed runtime | `8080` |
+| `VITE_API_BASE_URL` | Frontend API origin for deployed builds | `https://api-qa.example.com/api` |
+| `CORS_ALLOWED_ORIGINS` | Optional comma-separated API allowlist | `https://qa.example.com` |
+| `PG_SSL` | Force SSL for PostgreSQL connections | `true` |
+| `PG_SSL_REJECT_UNAUTHORIZED` | Keep certificate validation enabled | `true` |
 
 For production (Aurora Postgres), the connection string changes but the schema stays the same.
+
+## QA Deployment
+
+The QA deploy target assumes:
+
+- Frontend assets are built by Vite and published to S3 + CloudFront.
+- The API runs as a Docker container on a shared QA EC2 host.
+- Airflow owns the QA medallion tables; this repo reads `silver` and `gold` data but does not deploy or migrate the ingestion schema as part of CI.
+
+Deployment files live under `ops/aws/qa/`:
+
+- `cloudformation/qa-stack.yaml` provisions the shared QA AWS resources.
+- `docker-compose.api.yml` and `deploy-api.sh` manage the API service on the EC2 host.
+- `.gitlab-ci.yml` deploys the QA frontend and API on merges to the `qa` branch using GitLab OIDC.
 
 ## Data Sources
 

@@ -4,7 +4,10 @@
 
 import type { FilingTaxonomyType, ImpactBadge } from "../lib/filingTaxonomy";
 
-const API_BASE = "/api";
+const configuredApiBase = import.meta.env.VITE_API_BASE_URL?.trim();
+const API_BASE = configuredApiBase
+  ? configuredApiBase.replace(/\/$/, "")
+  : "/api";
 
 export type CarrierId = string;
 

@@ -2,6 +2,7 @@
  * Shared Layout - Design4Warm aesthetic
  */
 
+import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
 interface LayoutProps {
@@ -10,8 +11,12 @@ interface LayoutProps {
 
 export default function Layout({ children }: LayoutProps) {
   const location = useLocation();
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [location.pathname]);
+
   const navLinks = [
-    { to: '/', label: 'Dashboard' },
     { to: '/filings', label: 'Filings' },
     { to: '/classifications', label: 'Classifications' },
     { to: '/carriers', label: 'Carriers' },

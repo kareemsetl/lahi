@@ -20,9 +20,28 @@ import {
 import { and, desc, eq, ilike, inArray, not, or, sql, type SQL } from 'drizzle-orm';
 
 const app = express();
-const PORT = process.env.API_PORT || 3001;
+const PORT = Number(process.env.PORT || process.env.API_PORT || 3001);
+const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS
+  ?.split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-app.use(cors());
+app.use(
+  cors(
+    allowedOrigins?.length
+      ? {
+          origin(origin, callback) {
+            if (!origin || allowedOrigins.includes(origin)) {
+              callback(null, true);
+              return;
+            }
+
+            callback(new Error('Origin not allowed by CORS'));
+          },
+        }
+      : undefined
+  )
+);
 app.use(express.json());
 
 async function getLatestCarrierMetricsDate() {
@@ -373,35 +392,31 @@ app.get('/api/carriers/:id/history', async (req, res) => {
     const companyName = carrier[0].companyName;
 
     const history = await db.execute(sql`
-      WITH monthly_changes AS (
+      WITH filings_with_cumulative AS (
         SELECT
           company_name,
           DATE_TRUNC('month', date_received)::date AS month,
-          COUNT(*)::int AS filing_count,
-          AVG(final_change_pct) FILTER (WHERE final_change_pct IS NOT NULL) AS avg_change_pct
+          final_change_pct,
+          date_received,
+          filing_number,
+          (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))
+            OVER (ORDER BY date_received, filing_number)) - 1) * 100 AS running_cumulative
         FROM silver.stg_filings
         WHERE company_name = ${companyName}
           AND product_line = 'Homeowners'
           AND date_received >= DATE '2020-01-01'
           AND date_received IS NOT NULL
-        GROUP BY company_name, DATE_TRUNC('month', date_received)
       )
       SELECT
         company_name AS "companyName",
-        month AS "month",
-        filing_count AS "filingCount",
-        ROUND(avg_change_pct, 2) AS "avgChangePct",
-        ROUND(
-          SUM(COALESCE(avg_change_pct, 0)) OVER (
-            PARTITION BY company_name
-            ORDER BY month
-            ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-          ),
-          2
-        ) AS "cumulativePct",
+        month,
+        COUNT(*)::int AS "filingCount",
+        ROUND(AVG(final_change_pct) FILTER (WHERE final_change_pct IS NOT NULL), 2) AS "avgChangePct",
+        ROUND(MAX(running_cumulative), 2) AS "cumulativePct",
         'LA'::text AS "state"
-      FROM monthly_changes
-      ORDER BY "month"
+      FROM filings_with_cumulative
+      GROUP BY company_name, month
+      ORDER BY month
     `);
 
     res.json({
@@ -545,6 +560,23 @@ app.get('/api/filings', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch filings' });
   }
 });
+
+// Serve built frontend (production)
+import path from 'path';
+import { fileURLToPath } from 'url';
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const distPath = path.join(__dirname, '..', 'dist');
+
+if (process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === 'true') {
+  const expressStatic = await import('express');
+  app.use(expressStatic.default.static(distPath));
+  // SPA catch-all — serve index.html for non-API routes
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(distPath, 'index.html'));
+  });
+  console.log(`📦 Serving frontend from ${distPath}`);
+}
 
 // Start server
 app.listen(PORT, () => {
