@@ -13,7 +13,6 @@
 
 import XLSX from 'xlsx';
 import * as crypto from 'crypto';
-import * as fs from 'fs';
 
 export interface FilingRow {
   filing_number: string;

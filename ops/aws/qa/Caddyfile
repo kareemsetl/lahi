@@ -1,4 +1,0 @@
-{$API_HOSTNAME} {
-  encode gzip zstd
-  reverse_proxy {$UPSTREAM}
-}

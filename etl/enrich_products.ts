@@ -6,14 +6,14 @@
  * (Homeowners Program, Dwelling Package, Home Choice, MobileHomeowners, etc.)
  * The xlsx export doesn't include the product name — only the detail page has it.
  *
- * Stores results in silver.product_mapping table (DB-backed, survives cron restarts).
+ * Stores results in the SQLite product_mapping table.
  *
  * Usage:
- *   tsx etl/enrich_products.ts                 # CLI: enrich all filings in DB
+ *   npm run etl:enrich                         # CLI: enrich all filings in DB
  *   import { enrichNewFilings } from './enrich_products'  # Programmatic: enrich specific filing numbers
  */
 import { chromium } from 'playwright';
-import { Pool } from 'pg';
+import type { Database } from 'better-sqlite3';
 
 const DETAIL_URL = 'https://pcconsumerratefilingsearch.ldi.la.gov/detail?agendaId=';
 const CONCURRENCY = 4;
@@ -115,40 +115,45 @@ async function scrapeDetailPage(page: any, filingNumber: string): Promise<Produc
   return null;
 }
 
+
+const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
+
 /**
- * Get filing numbers that are already in the product_mapping table.
+ * Filing numbers we do not need to fetch: anything enriched successfully, plus
+ * failures marked within the last 7 days. LDI publishes detail records some time
+ * after a filing appears in the export, so older failures get retried weekly.
  */
-async function getExistingMappings(pool: Pool): Promise<Set<string>> {
-  const result = await pool.query('SELECT filing_number FROM silver.product_mapping');
-  return new Set(result.rows.map(r => r.filing_number));
+function getExistingMappings(db: Database): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT filing_number FROM product_mapping
+       WHERE brief_description <> ''
+          OR enriched_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')`,
+    )
+    .all() as { filing_number: string }[];
+  return new Set(rows.map((r) => r.filing_number));
 }
 
-/**
- * Save a batch of product mappings to the DB (upsert).
- */
-async function saveMappings(pool: Pool, mappings: ProductMapping[]): Promise<void> {
+export function saveMappings(db: Database, mappings: ProductMapping[]): void {
   if (mappings.length === 0) return;
 
-  const values: string[] = [];
-  const params: any[] = [];
-  mappings.forEach((m, i) => {
-    const base = i * 6;
-    values.push(`($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, NOW())`);
-    params.push(m.filingNumber, m.briefDescription, m.lineOfBusiness, m.itemType, m.finalAction, m.isHomeowners);
-  });
+  const upsert = db.prepare(`
+    INSERT INTO product_mapping (filing_number, brief_description, line_of_business, item_type, final_action, is_homeowners, enriched_at)
+    VALUES (?, ?, ?, ?, ?, ?, ${NOW})
+    ON CONFLICT (filing_number) DO UPDATE SET
+      brief_description = excluded.brief_description,
+      line_of_business = excluded.line_of_business,
+      item_type = excluded.item_type,
+      final_action = excluded.final_action,
+      is_homeowners = excluded.is_homeowners,
+      enriched_at = ${NOW}
+  `);
 
-  await pool.query(
-    `INSERT INTO silver.product_mapping (filing_number, brief_description, line_of_business, item_type, final_action, is_homeowners, enriched_at)
-     VALUES ${values.join(', ')}
-     ON CONFLICT (filing_number) DO UPDATE SET
-       brief_description = EXCLUDED.brief_description,
-       line_of_business = EXCLUDED.line_of_business,
-       item_type = EXCLUDED.item_type,
-       final_action = EXCLUDED.final_action,
-       is_homeowners = EXCLUDED.is_homeowners,
-       enriched_at = NOW()`,
-    params
-  );
+  db.transaction(() => {
+    for (const m of mappings) {
+      upsert.run(m.filingNumber, m.briefDescription, m.lineOfBusiness, m.itemType, m.finalAction, m.isHomeowners ? 1 : 0);
+    }
+  })();
 }
 
 export interface EnrichResult {
@@ -165,9 +170,9 @@ export interface EnrichResult {
  * Enrich only filing numbers not yet in the product_mapping table.
  * Called from cli.ts during full ETL runs.
  */
-export async function enrichNewFilings(pool: Pool, filingNumbers: string[]): Promise<EnrichResult> {
-  const existing = await getExistingMappings(pool);
-  const toFetch = filingNumbers.filter(fn => fn && !existing.has(fn));
+export async function enrichNewFilings(db: Database, filingNumbers: string[]): Promise<EnrichResult> {
+  const existing = getExistingMappings(db);
+  const toFetch = filingNumbers.filter((fn) => fn && !existing.has(fn));
 
   if (toFetch.length === 0) {
     return {
@@ -193,55 +198,50 @@ export async function enrichNewFilings(pool: Pool, filingNumbers: string[]): Pro
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   });
 
-  const pages = await Promise.all(
-    Array.from({ length: CONCURRENCY }, () => context.newPage())
-  );
+  const pages = await Promise.all(Array.from({ length: CONCURRENCY }, () => context.newPage()));
 
   let completed = 0;
   let homeownersCount = 0;
   let nonHomeownersCount = 0;
   const failed: string[] = [];
-  const batchSave: ProductMapping[] = [];
 
-  for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
-    const batch = toFetch.slice(i, i + CONCURRENCY);
+  try {
+    for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
+      const batch = toFetch.slice(i, i + CONCURRENCY);
+      const batchSave: ProductMapping[] = [];
 
-    const results = await Promise.all(
-      batch.map(async (filingNumber, idx) => {
-        const result = await scrapeDetailPage(pages[idx], filingNumber);
-        completed++;
+      await Promise.all(
+        batch.map(async (filingNumber, idx) => {
+          const result = await scrapeDetailPage(pages[idx], filingNumber);
+          completed++;
 
-        if (result) {
-          if (result.isHomeowners) homeownersCount++;
-          else nonHomeownersCount++;
-          batchSave.push(result);
-          const status = result.isHomeowners ? '✓ HOMEOWNERS' : '✗ SKIP';
-          console.log(`    [${completed}/${toFetch.length}] ${filingNumber}: ${result.briefDescription.substring(0, 50)} — ${status}`);
-        } else {
-          failed.push(filingNumber);
-          // Save failure marker so we don't retry every run
-          batchSave.push({
-            filingNumber,
-            briefDescription: '',
-            lineOfBusiness: '',
-            itemType: '',
-            finalAction: '',
-            isHomeowners: false,
-          });
-          console.log(`    [${completed}/${toFetch.length}] ${filingNumber}: FAILED (marked, won't retry)`);
-        }
+          if (result) {
+            if (result.isHomeowners) homeownersCount++;
+            else nonHomeownersCount++;
+            batchSave.push(result);
+            const status = result.isHomeowners ? '✓ HOMEOWNERS' : '✗ SKIP';
+            console.log(`    [${completed}/${toFetch.length}] ${filingNumber}: ${result.briefDescription.substring(0, 50)} — ${status}`);
+          } else {
+            failed.push(filingNumber);
+            // Save a failure marker so we retry weekly instead of every run
+            batchSave.push({
+              filingNumber,
+              briefDescription: '',
+              lineOfBusiness: '',
+              itemType: '',
+              finalAction: '',
+              isHomeowners: false,
+            });
+            console.log(`    [${completed}/${toFetch.length}] ${filingNumber}: no detail record yet (will retry in 7 days)`);
+          }
+        }),
+      );
 
-        return result;
-      })
-    );
-
-    // Save after each batch
-    if (batchSave.length > 0) {
-      await saveMappings(pool, batchSave.splice(0));
+      saveMappings(db, batchSave);
     }
+  } finally {
+    await browser.close();
   }
-
-  await browser.close();
 
   return {
     total: filingNumbers.length,
@@ -252,45 +252,4 @@ export async function enrichNewFilings(pool: Pool, filingNumbers: string[]): Pro
     failed: failed.length,
     failedIds: failed,
   };
-}
-
-// CLI entry point — enrich all filings currently in the DB
-async function main() {
-  if (!process.env.DATABASE_URL) {
-    console.error('❌ DATABASE_URL required');
-    process.exit(1);
-  }
-
-  const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: true } : undefined,
-    max: 5,
-  });
-
-  try {
-    const result = await pool.query('SELECT filing_number FROM silver.stg_filings WHERE filing_number IS NOT NULL');
-    const filingNumbers = result.rows.map(r => r.filing_number);
-
-    console.log(`📋 Found ${filingNumbers.length} filings in DB`);
-
-    const enrichResult = await enrichNewFilings(pool, filingNumbers);
-
-    console.log(`\n━━━ Enrichment Complete ━━━`);
-    console.log(`  Total filings:     ${enrichResult.total}`);
-    console.log(`  Already cached:    ${enrichResult.alreadyCached}`);
-    console.log(`  Fetched:           ${enrichResult.fetched}`);
-    console.log(`  Homeowners:        ${enrichResult.homeowners} (will keep)`);
-    console.log(`  Non-Homeowners:    ${enrichResult.nonHomeowners} (will filter out)`);
-    console.log(`  Failed:            ${enrichResult.failed}`);
-    if (enrichResult.failedIds.length > 0) {
-      console.log(`  Failed IDs: ${enrichResult.failedIds.join(', ')}`);
-    }
-  } finally {
-    await pool.end();
-  }
-}
-
-// Run if called directly
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch(console.error);
 }

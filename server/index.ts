@@ -1,23 +1,24 @@
 /**
  * LAHI API Server
  * 
- * Provides data endpoints for the frontend dashboard.
- * Connects to the existing lahi_db medallion architecture.
+ * Provides data endpoints for the frontend dashboard and serves the built SPA.
+ * Reads the SQLite database that the ETL maintains.
  */
 
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import { db, checkConnection } from './db';
+import { db, checkConnection, initSchema } from './db';
 import { analyzeFilingImpact } from './filingImpact';
-import { 
-  carrierCumulativeMetrics, 
-  carrierProductCumulativeMetrics, 
+import {
+  carrierCumulativeMetrics,
+  carrierProductCumulativeMetrics,
   statewideSummary,
-  stgFilings,
+  filings as stgFilings,
   classificationSummary,
+  monthlyMarketTrend,
 } from './db/schema';
-import { and, desc, eq, ilike, inArray, not, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, like, inArray, not, or, sql, type SQL } from 'drizzle-orm';
 
 const app = express();
 const PORT = Number(process.env.PORT || process.env.API_PORT || 3001);
@@ -44,6 +45,9 @@ app.use(
 );
 app.use(express.json());
 
+// Make sure tables exist so a fresh deploy serves empty results instead of 500s
+initSchema();
+
 async function getLatestCarrierMetricsDate() {
   const latest = await db
     .select({ asOfDate: carrierCumulativeMetrics.asOfDate })
@@ -56,7 +60,7 @@ async function getLatestCarrierMetricsDate() {
 
 // Health check
 app.get('/api/health', async (_req, res) => {
-  const dbOk = await checkConnection();
+  const dbOk = checkConnection();
   res.json({ 
     status: dbOk ? 'healthy' : 'unhealthy',
     database: dbOk ? 'connected' : 'disconnected',
@@ -93,7 +97,7 @@ app.get('/api/carriers', async (req, res) => {
 
     const conditions = [eq(carrierCumulativeMetrics.asOfDate, latestAsOfDate)];
     if (search) {
-      conditions.push(ilike(carrierCumulativeMetrics.companyName, `%${search}%`));
+      conditions.push(like(carrierCumulativeMetrics.companyName, `%${search}%`));
     }
 
     const carriers = await db
@@ -330,32 +334,15 @@ app.get('/api/classifications', async (_req, res) => {
   }
 });
 
-// Get monthly market trend
+// Get monthly market trend (rebuilt by the ETL after each run)
 app.get('/api/trends/monthly', async (_req, res) => {
   try {
-    const trends = await db.execute(sql`
-      SELECT
-        DATE_TRUNC('month', date_received)::date AS "month",
-        'LA'::text AS "state",
-        ROUND(AVG(final_change_pct), 2) AS "avgApprovedChangePct",
-        COUNT(*)::int AS "filingCount",
-        COUNT(DISTINCT company_name)::int AS "carrierCount",
-        COUNT(*) FILTER (WHERE final_change_pct > 0)::int AS "increaseCount",
-        COUNT(*) FILTER (WHERE final_change_pct < 0)::int AS "decreaseCount",
-        COUNT(*) FILTER (WHERE final_change_pct = 0)::int AS "flatCount",
-        COUNT(*) FILTER (WHERE final_change_pct IS NULL)::int AS "unknownCount",
-        ROUND(
-          100.0 * COUNT(*) FILTER (WHERE final_change_pct > 0) /
-          NULLIF(COUNT(*) FILTER (WHERE final_change_pct IS NOT NULL), 0),
-          1
-        ) AS "pctIncreasing"
-      FROM silver.stg_filings
-      WHERE date_received IS NOT NULL
-      GROUP BY DATE_TRUNC('month', date_received)
-      ORDER BY "month"
-    `);
+    const trends = await db
+      .select()
+      .from(monthlyMarketTrend)
+      .orderBy(asc(monthlyMarketTrend.month));
 
-    res.json(trends.rows);
+    res.json(trends);
   } catch (error) {
     console.error('Error fetching monthly trends:', error);
     res.status(500).json({ error: 'Failed to fetch monthly trends' });
@@ -391,29 +378,36 @@ app.get('/api/carriers/:id/history', async (req, res) => {
 
     const companyName = carrier[0].companyName;
 
-    const history = await db.execute(sql`
+    const history = db.all<{
+      companyName: string;
+      month: string;
+      filingCount: number;
+      avgChangePct: number | null;
+      cumulativePct: number | null;
+      state: string;
+    }>(sql`
       WITH filings_with_cumulative AS (
         SELECT
           company_name,
-          DATE_TRUNC('month', date_received)::date AS month,
+          date(date_received, 'start of month') AS month,
           final_change_pct,
           date_received,
           filing_number,
           (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))
             OVER (ORDER BY date_received, filing_number)) - 1) * 100 AS running_cumulative
-        FROM silver.stg_filings
+        FROM filings
         WHERE company_name = ${companyName}
           AND product_line = 'Homeowners'
-          AND date_received >= DATE '2020-01-01'
+          AND date_received >= '2020-01-01'
           AND date_received IS NOT NULL
       )
       SELECT
         company_name AS "companyName",
         month,
-        COUNT(*)::int AS "filingCount",
+        COUNT(*) AS "filingCount",
         ROUND(AVG(final_change_pct) FILTER (WHERE final_change_pct IS NOT NULL), 2) AS "avgChangePct",
         ROUND(MAX(running_cumulative), 2) AS "cumulativePct",
-        'LA'::text AS "state"
+        'LA' AS "state"
       FROM filings_with_cumulative
       GROUP BY company_name, month
       ORDER BY month
@@ -422,7 +416,7 @@ app.get('/api/carriers/:id/history', async (req, res) => {
     res.json({
       carrierId,
       companyName,
-      history: history.rows
+      history
     });
   } catch (error) {
     console.error('Error fetching carrier history:', error);
@@ -455,11 +449,11 @@ app.get('/api/filings', async (req, res) => {
     if (search) {
       const pattern = `%${search}%`;
       const searchCondition = or(
-        ilike(stgFilings.companyName, pattern),
-        ilike(stgFilings.description, pattern),
-        ilike(stgFilings.serffTrackingNumber, pattern),
-        ilike(stgFilings.filingNumber, pattern),
-        ilike(stgFilings.productLine, pattern)
+        like(stgFilings.companyName, pattern),
+        like(stgFilings.description, pattern),
+        like(stgFilings.serffTrackingNumber, pattern),
+        like(stgFilings.filingNumber, pattern),
+        like(stgFilings.productLine, pattern)
       );
 
       if (searchCondition) {
@@ -467,10 +461,10 @@ app.get('/api/filings', async (req, res) => {
       }
     }
     if (status && status !== 'all') {
-      conditions.push(ilike(stgFilings.filingStatus, `%${status}%`));
+      conditions.push(like(stgFilings.filingStatus, `%${status}%`));
     }
     excludedStatuses.forEach((excludedStatus) => {
-      conditions.push(not(ilike(stgFilings.filingStatus, `%${excludedStatus}%`)));
+      conditions.push(not(like(stgFilings.filingStatus, `%${excludedStatus}%`)));
     });
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -564,15 +558,13 @@ app.get('/api/filings', async (req, res) => {
 // Serve built frontend (production)
 import path from 'path';
 import { fileURLToPath } from 'url';
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const distPath = path.join(__dirname, '..', 'dist');
+const distPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist');
 
 if (process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === 'true') {
-  const expressStatic = await import('express');
-  app.use(expressStatic.default.static(distPath));
-  // SPA catch-all — serve index.html for non-API routes
-  app.get('*', (_req, res) => {
+  app.use(express.static(distPath));
+  // SPA catch-all for non-API routes (Express 5 syntax for a wildcard segment)
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
     res.sendFile(path.join(distPath, 'index.html'));
   });
   console.log(`📦 Serving frontend from ${distPath}`);
@@ -580,7 +572,7 @@ if (process.env.NODE_ENV === 'production' || process.env.SERVE_STATIC === 'true'
 
 // Start server
 app.listen(PORT, () => {
-  console.log(`🚀 LAHI API Server running on http://localhost:${PORT}`);
+  console.log(`🚀 LAHI server running on http://localhost:${PORT}`);
   console.log(`   Health: http://localhost:${PORT}/api/health`);
   console.log(`   Carriers: http://localhost:${PORT}/api/carriers`);
   console.log(`   Filings: http://localhost:${PORT}/api/filings`);

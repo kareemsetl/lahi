@@ -1,37 +1,46 @@
 /**
- * Database Connection for API Server
+ * SQLite connection shared by the API server and the ETL.
+ *
+ * DATABASE_PATH points at the .db file (default ./data/lahi.db). WAL mode lets the
+ * daily ETL write while the API keeps serving reads; busy_timeout makes both sides
+ * wait briefly instead of failing when they overlap.
  */
 
-import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
 import * as schema from './schema';
 
-const useSsl = process.env.PG_SSL === 'true' || process.env.NODE_ENV === 'production';
-const rejectUnauthorized = process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: useSsl
-    ? {
-        rejectUnauthorized,
-      }
-    : undefined,
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
-});
+export const DATABASE_PATH = path.resolve(
+  process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'lahi.db'),
+);
 
-export const db = drizzle(pool, { schema });
-export { pool };
+fs.mkdirSync(path.dirname(DATABASE_PATH), { recursive: true });
 
-export async function checkConnection(): Promise<boolean> {
+export const sqlite = new Database(DATABASE_PATH);
+sqlite.pragma('journal_mode = WAL');
+sqlite.pragma('busy_timeout = 5000');
+sqlite.pragma('synchronous = NORMAL');
+sqlite.pragma('foreign_keys = ON');
+
+export const db = drizzle(sqlite, { schema });
+
+/** Apply etl/schema.sql. Idempotent: every statement is CREATE ... IF NOT EXISTS. */
+export function initSchema(): void {
+  const sqlPath = path.join(__dirname, '..', '..', 'etl', 'schema.sql');
+  sqlite.exec(fs.readFileSync(sqlPath, 'utf-8'));
+}
+
+export function checkConnection(): boolean {
   try {
-    const client = await pool.connect();
-    await client.query('SELECT 1');
-    client.release();
+    sqlite.prepare('SELECT 1').get();
     return true;
   } catch (error) {
-    console.error('Database connection failed:', error);
+    console.error('Database check failed:', error);
     return false;
   }
 }

@@ -6,9 +6,8 @@
 # Drizzle
 drizzle/
 
-# ETL data (downloaded at runtime, not committed)
-data/landing/*.xlsx
-data/landing/*.json
+# Runtime data (SQLite database, downloaded xlsx exports)
+data/
 
 # Logs
 logs

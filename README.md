@@ -13,16 +13,18 @@ Louisiana homeowners face some of the highest insurance rates in the nation. Mos
 - **Frontend:** React 19 + TypeScript
 - **Styling:** Tailwind CSS v4
 - **Build:** Vite 8
-- **Database:** Drizzle ORM + PostgreSQL (local dev) / Aurora Postgres (prod)
+- **Database:** SQLite (better-sqlite3) via Drizzle ORM, one file, no server
 - **Charts:** Recharts
-- **Runtime:** Bun
+- **Runtime:** Node 22 (Bun works for the frontend dev server)
+- **Data pipeline:** Playwright scraper + TypeScript ETL in `etl/`, run daily by cron
+- **Hosting:** one AWS Lightsail instance, Docker Compose, Caddy for TLS
 
 ## Getting Started
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) (or Node.js 20+)
-- PostgreSQL (for local database)
+- Node.js 22+ (Bun optional)
+- Nothing else. The database is a SQLite file created on first run.
 
 ### Installation
 
@@ -36,25 +38,26 @@ bun install
 
 # Set up environment
 cp .env.example .env
-# Edit .env with your local Postgres credentials
 
-# Start dev server
-bun run dev
+# Install the scraper's browser (one time)
+npx playwright install chromium
+
+# Create the database and load data (scrapes the LDI portal, ~1 minute)
+npm run etl
+
+# Start API + frontend dev servers
+npm run dev:all
 ```
 
 Open http://localhost:5173
 
-### Database Setup
+### Database
+
+The schema lives in `etl/schema.sql` and is applied automatically by both the ETL and the API server. To inspect the data:
 
 ```bash
-# Generate migrations from schema
-bun run db:generate
-
-# Push schema to database
-bun run db:push
-
-# Open Drizzle Studio (visual DB browser)
-bun run db:studio
+npm run db:studio        # Drizzle Studio
+sqlite3 data/lahi.db     # or the sqlite CLI
 ```
 
 ## Scripts
@@ -94,29 +97,16 @@ src/
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `DATABASE_URL` | PostgreSQL connection string | `postgresql://user:pass@localhost:5432/lahi` |
-| `NODE_ENV` | Environment (development/production) | `development` |
-| `PORT` | API port for deployed runtime | `8080` |
-| `VITE_API_BASE_URL` | Frontend API origin for deployed builds | `https://api-qa.example.com/api` |
-| `CORS_ALLOWED_ORIGINS` | Optional comma-separated API allowlist | `https://qa.example.com` |
-| `PG_SSL` | Force SSL for PostgreSQL connections | `true` |
-| `PG_SSL_REJECT_UNAUTHORIZED` | Keep certificate validation enabled | `true` |
+| `DATABASE_PATH` | SQLite file | `./data/lahi.db` |
+| `LANDING_DIR` | Where downloaded xlsx exports go | `./data/landing` |
+| `NODE_ENV` | `production` makes the API also serve `dist/` | `development` |
+| `PORT` | API port | `3001` locally, `8080` in Docker |
+| `VITE_API_BASE_URL` | Only for a separately hosted frontend | unset |
+| `CORS_ALLOWED_ORIGINS` | Optional comma-separated allowlist | unset |
 
-For production (Aurora Postgres), the connection string changes but the schema stays the same.
+## Deployment
 
-## QA Deployment
-
-The QA deploy target assumes:
-
-- Frontend assets are built by Vite and published to S3 + CloudFront.
-- The API runs as a Docker container on a shared QA EC2 host.
-- Airflow owns the QA medallion tables; this repo reads `silver` and `gold` data but does not deploy or migrate the ingestion schema as part of CI.
-
-Deployment files live under `ops/aws/qa/`:
-
-- `cloudformation/qa-stack.yaml` provisions the shared QA AWS resources.
-- `docker-compose.api.yml` and `deploy-api.sh` manage the API service on the EC2 host.
-- `.gitlab-ci.yml` deploys the QA frontend and API on merges to the `qa` branch using GitLab OIDC.
+See [SETUP.md](SETUP.md). Short version: one Lightsail box, provisioned and deployed entirely from the CLI with the scripts in `ops/lightsail/`.
 
 ## Data Sources
 

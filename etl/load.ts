@@ -1,14 +1,15 @@
 /**
- * Database Loader — Silver + Gold layers
+ * Database Loader — Silver + Gold layers (SQLite)
  *
- * Loads parsed filing rows into Postgres:
- * 1. Silver: Upsert carriers, filings, classifications
- * 2. Gold: Compute cumulative metrics, statewide summary, refresh mat views
+ * 1. Silver: upsert carriers, filings, classifications
+ * 2. Gold: compute cumulative metrics, statewide summary, rebuild summary tables
  *
- * Ported from dag_bronze_to_silver.py and dag_compute_gold_metrics.py
+ * Everything runs in one transaction, so API readers see either the previous
+ * run's data or this run's data, never a mix.
  */
 
-import { Pool } from 'pg';
+import type { Database } from 'better-sqlite3';
+import { randomUUID } from 'crypto';
 import { analyzeFilingImpact } from '../server/filingImpact';
 import type { FilingRow } from './parse';
 
@@ -21,52 +22,86 @@ const APPROVED_OR_UNSPECIFIED = `
 )
 `;
 
+const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
+
+function toIsoDate(d: Date | null): string | null {
+  return d ? d.toISOString().slice(0, 10) : null;
+}
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+export interface LoadResult {
+  carriersUpserted: number;
+  filingsUpserted: number;
+  classificationsUpserted: number;
+  goldMetricsComputed: number;
+}
+
 export class EtlLoader {
-  constructor(private pool: Pool) {}
+  private db: Database;
 
-  /**
-   * Run the full silver + gold load pipeline.
-   */
-  async run(filings: FilingRow[], sourceFile: string): Promise<{
-    carriersUpserted: number;
-    filingsUpserted: number;
-    classificationsUpserted: number;
-    goldMetricsComputed: number;
-  }> {
-    const client = await this.pool.connect();
+  constructor(db: Database) {
+    this.db = db;
+  }
 
-    try {
-      await client.query('BEGIN');
-
-      // === SILVER LAYER ===
+  run(filings: FilingRow[], sourceFile: string): LoadResult {
+    const tx = this.db.transaction((): LoadResult => {
       console.log('📊 Loading silver layer...');
 
       // 1. Upsert carriers
+      const upsertCarrier = this.db.prepare(`
+        INSERT INTO carriers (carrier_id, name, first_seen_at, last_seen_at)
+        VALUES (?, ?, ${NOW}, ${NOW})
+        ON CONFLICT (name) DO UPDATE SET
+          last_seen_at = ${NOW},
+          updated_at = ${NOW}
+      `);
       const uniqueCompanies = [...new Set(filings.map((f) => f.company_name))];
       for (const company of uniqueCompanies) {
-        await client.query(
-          `INSERT INTO silver.stg_carriers (name, first_seen_at, last_seen_at)
-           VALUES ($1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-           ON CONFLICT (name) DO UPDATE SET
-             last_seen_at = CURRENT_TIMESTAMP,
-             updated_at = NOW()`,
-          [company],
-        );
+        upsertCarrier.run(randomUUID(), company);
       }
       console.log(`  Upserted ${uniqueCompanies.length} carriers`);
 
-      // Build carrier name → ID map
-      const carrierResult = await client.query(
-        'SELECT carrier_id, name FROM silver.stg_carriers',
-      );
       const carrierMap = new Map<string, string>(
-        carrierResult.rows.map((r: { name: string; carrier_id: string }) => [
-          r.name,
-          r.carrier_id,
-        ]),
+        (this.db.prepare('SELECT carrier_id, name FROM carriers').all() as { carrier_id: string; name: string }[])
+          .map((r) => [r.name, r.carrier_id]),
       );
 
       // 2. Upsert filings + classifications
+      const upsertFiling = this.db.prepare(`
+        INSERT INTO filings (
+          filing_number, carrier_id, company_name, date_received, description,
+          requested_change_pct, final_change_pct,
+          requested_impact_dollars, final_impact_dollars,
+          policyholders_affected, effective_date_new, effective_date_renewal,
+          filing_status, product_line, source_file
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (filing_number, company_name) DO UPDATE SET
+          requested_change_pct = excluded.requested_change_pct,
+          final_change_pct = excluded.final_change_pct,
+          requested_impact_dollars = excluded.requested_impact_dollars,
+          final_impact_dollars = excluded.final_impact_dollars,
+          policyholders_affected = excluded.policyholders_affected,
+          filing_status = excluded.filing_status,
+          product_line = excluded.product_line,
+          source_file = excluded.source_file,
+          updated_at = ${NOW}
+        RETURNING id
+      `);
+
+      const upsertClassification = this.db.prepare(`
+        INSERT INTO filing_classifications (
+          filing_id, classification_type, confidence_score, classifier_version
+        ) VALUES (?, ?, ?, ?)
+        ON CONFLICT (filing_id) DO UPDATE SET
+          classification_type = excluded.classification_type,
+          confidence_score = excluded.confidence_score,
+          classifier_version = excluded.classifier_version,
+          updated_at = ${NOW}
+      `);
+
       let filingsInserted = 0;
       let classificationsInserted = 0;
 
@@ -74,50 +109,28 @@ export class EtlLoader {
         const carrierId = carrierMap.get(row.company_name);
         if (!carrierId) continue;
 
-        // Upsert filing
-        const filingResult = await client.query(
-          `INSERT INTO silver.stg_filings (
-              filing_number, carrier_id, company_name, date_received, description,
-              requested_change_pct, final_change_pct,
-              requested_impact_dollars, final_impact_dollars,
-              policyholders_affected, effective_date_new, effective_date_renewal,
-              filing_status, product_line, source_file
-            ) VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-            ON CONFLICT (filing_number, company_name) DO UPDATE SET
-              requested_change_pct = EXCLUDED.requested_change_pct,
-              final_change_pct = EXCLUDED.final_change_pct,
-              requested_impact_dollars = EXCLUDED.requested_impact_dollars,
-              final_impact_dollars = EXCLUDED.final_impact_dollars,
-              policyholders_affected = EXCLUDED.policyholders_affected,
-              filing_status = EXCLUDED.filing_status,
-              product_line = EXCLUDED.product_line,
-              source_file = EXCLUDED.source_file,
-              updated_at = NOW()
-            RETURNING id`,
-          [
-            row.filing_number,
-            carrierId,
-            row.company_name,
-            row.date_received,
-            row.description,
-            row.requested_change_pct,
-            row.final_change_pct,
-            row.requested_impact_dollars,
-            row.final_impact_dollars,
-            row.policyholders_affected,
-            row.effective_date_new,
-            row.effective_date_renewal,
-            row.filing_status,
-            row.product_line,
-            sourceFile,
-          ],
-        );
+        const result = upsertFiling.get(
+          row.filing_number,
+          carrierId,
+          row.company_name,
+          toIsoDate(row.date_received),
+          row.description,
+          row.requested_change_pct,
+          row.final_change_pct,
+          row.requested_impact_dollars,
+          row.final_impact_dollars,
+          row.policyholders_affected,
+          row.effective_date_new,
+          row.effective_date_renewal,
+          row.filing_status,
+          row.product_line,
+          sourceFile,
+        ) as { id: number } | undefined;
 
-        const filingId = filingResult.rows[0]?.id;
+        const filingId = result?.id;
         if (!filingId) continue;
         filingsInserted++;
 
-        // 3. Upsert classification
         const classification = analyzeFilingImpact({
           filingType: null,
           filingProvision: null,
@@ -129,40 +142,22 @@ export class EtlLoader {
           filingStatus: row.filing_status,
         });
 
-        await client.query(
-          `INSERT INTO silver.filing_classifications (
-              filing_id, classification_type, confidence_score, classifier_version
-            ) VALUES ($1, $2, $3, $4)
-            ON CONFLICT (filing_id) DO UPDATE SET
-              classification_type = EXCLUDED.classification_type,
-              confidence_score = EXCLUDED.confidence_score,
-              classifier_version = EXCLUDED.classifier_version,
-              updated_at = NOW()`,
-          [
-            filingId,
-            classification.primaryImpactType,
-            0.95, // confidence score — matches Python rule-based-v2
-            'rule-based-v2',
-          ],
-        );
+        upsertClassification.run(filingId, classification.primaryImpactType, 0.95, 'rule-based-v2');
         classificationsInserted++;
       }
 
       console.log(`  Upserted ${filingsInserted} filings`);
       console.log(`  Upserted ${classificationsInserted} classifications`);
 
-      // 4. Log ingestion
-      await client.query(
-        `INSERT INTO silver.ingestion_log (source_file, rows_processed, rows_inserted, rows_updated, started_at, completed_at)
-         VALUES ($1, $2, $3, $4, NOW(), NOW())`,
-        [sourceFile, filings.length, filingsInserted, 0],
-      );
+      this.db
+        .prepare(
+          `INSERT INTO ingestion_log (source_file, rows_processed, rows_inserted, rows_updated, started_at, completed_at)
+           VALUES (?, ?, ?, 0, ${NOW}, ${NOW})`,
+        )
+        .run(sourceFile, filings.length, filingsInserted);
 
-      await client.query('COMMIT');
-
-      // === GOLD LAYER ===
       console.log('🏆 Computing gold layer...');
-      const goldCount = await this.computeGold(client);
+      const goldCount = this.computeGold();
 
       return {
         carriersUpserted: uniqueCompanies.length,
@@ -170,244 +165,237 @@ export class EtlLoader {
         classificationsUpserted: classificationsInserted,
         goldMetricsComputed: goldCount,
       };
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
+
+    return tx();
   }
 
   /**
-   * Compute all gold layer metrics.
-   * Ported from dag_compute_gold_metrics.py
+   * Compute all gold layer metrics for today's as_of_date.
    */
-  private async computeGold(client: { query: (text: string, params?: unknown[]) => Promise<{ rows: unknown[] }> }): Promise<number> {
-    // 1. Carrier + product cumulative metrics
+  private computeGold(): number {
     console.log('  Computing carrier+product cumulative metrics...');
 
-    const combosResult = await client.query(`
-      SELECT DISTINCT c.carrier_id::text, c.name, f.product_line
-      FROM silver.stg_carriers c
-      JOIN silver.stg_filings f ON c.carrier_id = f.carrier_id
-      WHERE f.final_change_pct IS NOT NULL
-        AND f.product_line IS NOT NULL
+    const combinations = this.db
+      .prepare(
+        `SELECT DISTINCT c.carrier_id, c.name, f.product_line
+         FROM carriers c
+         JOIN filings f ON c.carrier_id = f.carrier_id
+         WHERE f.final_change_pct IS NOT NULL
+           AND f.product_line IS NOT NULL
+           AND ${APPROVED_OR_UNSPECIFIED}`,
+      )
+      .all() as { carrier_id: string; name: string; product_line: string }[];
+    console.log(`  Processing ${combinations.length} carrier+product combinations...`);
+
+    // Compound approved changes since a cutoff. Deduplicated on
+    // (pct, effective_date_new) so the same rate change is not counted twice.
+    const cumulativeSince = this.db.prepare(`
+      SELECT COALESCE((EXP(SUM(LN(1 + final_change_pct / 100.0))) - 1) * 100, 0) AS val
+      FROM (
+        SELECT final_change_pct
+        FROM filings
+        WHERE carrier_id = ?
+          AND product_line = ?
+          AND final_change_pct IS NOT NULL
+          AND date_received >= ?
+          AND ${APPROVED_OR_UNSPECIFIED}
+        GROUP BY final_change_pct, effective_date_new
+      )
+    `);
+
+    const stats = this.db.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        COUNT(*) FILTER (WHERE date_received >= date('now', '-12 months')) AS cnt_12mo,
+        COUNT(*) FILTER (WHERE date_received >= date('now', '-24 months')) AS cnt_24mo,
+        MAX(date_received) AS last_filing,
+        (SELECT final_change_pct FROM filings
+         WHERE carrier_id = ? AND product_line = ? AND final_change_pct IS NOT NULL
+           AND ${APPROVED_OR_UNSPECIFIED}
+         ORDER BY date_received DESC LIMIT 1) AS last_pct
+      FROM filings
+      WHERE carrier_id = ?
+        AND product_line = ?
+        AND final_change_pct IS NOT NULL
         AND ${APPROVED_OR_UNSPECIFIED}
     `);
 
-    const combinations = combosResult.rows as { carrier_id: string; name: string; product_line: string }[];
-    console.log(`  Processing ${combinations.length} carrier+product combinations...`);
+    const upsertProductMetrics = this.db.prepare(`
+      INSERT INTO carrier_product_cumulative_metrics (
+        carrier_id, company_name, product_line, as_of_date,
+        cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
+        filing_count_total, filing_count_12mo, filing_count_24mo,
+        last_filing_date, last_change_pct
+      ) VALUES (?, ?, ?, date('now'), ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (carrier_id, product_line, as_of_date) DO UPDATE SET
+        cumulative_since_2020_pct = excluded.cumulative_since_2020_pct,
+        cumulative_12mo_pct = excluded.cumulative_12mo_pct,
+        cumulative_24mo_pct = excluded.cumulative_24mo_pct,
+        filing_count_total = excluded.filing_count_total,
+        filing_count_12mo = excluded.filing_count_12mo,
+        filing_count_24mo = excluded.filing_count_24mo,
+        last_filing_date = excluded.last_filing_date,
+        last_change_pct = excluded.last_change_pct,
+        computed_at = ${NOW}
+    `);
+
+    const twelveMonthsAgo = (this.db.prepare(`SELECT date('now', '-12 months') AS d`).get() as { d: string }).d;
+    const twentyFourMonthsAgo = (this.db.prepare(`SELECT date('now', '-24 months') AS d`).get() as { d: string }).d;
 
     let computed = 0;
     for (const { carrier_id: cid, name: companyName, product_line: productLine } of combinations) {
-      // Cumulative since 2020 — deduplicate by (carrier, product, pct, effective_date)
-      // to prevent double-counting if the same rate change is loaded from multiple sources
-      const cum2020Result = await client.query(
-        `SELECT COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0) AS val
-         FROM (
-           SELECT DISTINCT ON (carrier_id, product_line, final_change_pct, effective_date_new)
-             final_change_pct
-           FROM silver.stg_filings
-           WHERE carrier_id = $1::uuid
-             AND product_line = $2
-             AND final_change_pct IS NOT NULL
-             AND date_received >= '2020-01-01'
-             AND ${APPROVED_OR_UNSPECIFIED}
-           ORDER BY carrier_id, product_line, final_change_pct, effective_date_new, date_received DESC
-         ) unique_filings`,
-        [cid, productLine],
-      );
-      const cum2020 = parseFloat(cum2020Result.rows[0]?.val as string) || 0;
+      const cum2020 = (cumulativeSince.get(cid, productLine, '2020-01-01') as { val: number }).val || 0;
+      const cum12 = (cumulativeSince.get(cid, productLine, twelveMonthsAgo) as { val: number }).val || 0;
+      const cum24 = (cumulativeSince.get(cid, productLine, twentyFourMonthsAgo) as { val: number }).val || 0;
 
-      // Cumulative 12 months
-      const cum12Result = await client.query(
-        `SELECT COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0) AS val
-         FROM (
-           SELECT DISTINCT ON (carrier_id, product_line, final_change_pct, effective_date_new)
-             final_change_pct
-           FROM silver.stg_filings
-           WHERE carrier_id = $1::uuid
-             AND product_line = $2
-             AND final_change_pct IS NOT NULL
-             AND date_received >= NOW() - INTERVAL '12 months'
-             AND ${APPROVED_OR_UNSPECIFIED}
-           ORDER BY carrier_id, product_line, final_change_pct, effective_date_new, date_received DESC
-         ) unique_filings`,
-        [cid, productLine],
-      );
-      const cum12 = parseFloat(cum12Result.rows[0]?.val as string) || 0;
-
-      // Cumulative 24 months
-      const cum24Result = await client.query(
-        `SELECT COALESCE((EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))) - 1) * 100, 0) AS val
-         FROM (
-           SELECT DISTINCT ON (carrier_id, product_line, final_change_pct, effective_date_new)
-             final_change_pct
-           FROM silver.stg_filings
-           WHERE carrier_id = $1::uuid
-             AND product_line = $2
-             AND final_change_pct IS NOT NULL
-             AND date_received >= NOW() - INTERVAL '24 months'
-             AND ${APPROVED_OR_UNSPECIFIED}
-           ORDER BY carrier_id, product_line, final_change_pct, effective_date_new, date_received DESC
-         ) unique_filings`,
-        [cid, productLine],
-      );
-      const cum24 = parseFloat(cum24Result.rows[0]?.val as string) || 0;
-
-      // Filing counts + last filing
-      const statsResult = await client.query(
-        `SELECT
-            COUNT(*) as total,
-            COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '12 months') as cnt_12mo,
-            COUNT(*) FILTER (WHERE date_received >= NOW() - INTERVAL '24 months') as cnt_24mo,
-            MAX(date_received)::date as last_filing,
-            (SELECT final_change_pct FROM silver.stg_filings
-             WHERE carrier_id = $1::uuid AND product_line = $2 AND final_change_pct IS NOT NULL
-               AND ${APPROVED_OR_UNSPECIFIED}
-             ORDER BY date_received DESC LIMIT 1) as last_pct
-         FROM silver.stg_filings
-         WHERE carrier_id = $1::uuid
-           AND product_line = $2
-           AND final_change_pct IS NOT NULL
-           AND ${APPROVED_OR_UNSPECIFIED}`,
-        [cid, productLine],
-      );
-      const stats = statsResult.rows[0] as {
-        total: string;
-        cnt_12mo: string;
-        cnt_24mo: string;
+      const s = stats.get(cid, productLine, cid, productLine) as {
+        total: number;
+        cnt_12mo: number;
+        cnt_24mo: number;
         last_filing: string | null;
-        last_pct: string | null;
+        last_pct: number | null;
       };
 
-      // Upsert carrier+product metrics
-      await client.query(
-        `INSERT INTO gold.carrier_product_cumulative_metrics (
-            carrier_id, company_name, product_line, as_of_date,
-            cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
-            filing_count_total, filing_count_12mo, filing_count_24mo,
-            last_filing_date, last_change_pct
-          ) VALUES ($1::uuid, $2, $3, CURRENT_DATE, $4, $5, $6, $7, $8, $9, $10, $11)
-          ON CONFLICT (carrier_id, product_line, as_of_date) DO UPDATE SET
-            cumulative_since_2020_pct = EXCLUDED.cumulative_since_2020_pct,
-            cumulative_12mo_pct = EXCLUDED.cumulative_12mo_pct,
-            cumulative_24mo_pct = EXCLUDED.cumulative_24mo_pct,
-            filing_count_total = EXCLUDED.filing_count_total,
-            filing_count_12mo = EXCLUDED.filing_count_12mo,
-            filing_count_24mo = EXCLUDED.filing_count_24mo,
-            last_filing_date = EXCLUDED.last_filing_date,
-            last_change_pct = EXCLUDED.last_change_pct,
-            computed_at = NOW()`,
-        [
-          cid,
-          companyName,
-          productLine,
-          Math.round(cum2020 * 1000) / 1000,
-          Math.round(cum12 * 1000) / 1000,
-          Math.round(cum24 * 1000) / 1000,
-          parseInt(stats.total, 10) || 0,
-          parseInt(stats.cnt_12mo, 10) || 0,
-          parseInt(stats.cnt_24mo, 10) || 0,
-          stats.last_filing,
-          stats.last_pct,
-        ],
+      upsertProductMetrics.run(
+        cid,
+        companyName,
+        productLine,
+        round3(cum2020),
+        round3(cum12),
+        round3(cum24),
+        s.total || 0,
+        s.cnt_12mo || 0,
+        s.cnt_24mo || 0,
+        s.last_filing,
+        s.last_pct,
       );
       computed++;
     }
 
-    // 2. Legacy carrier_cumulative_metrics (Homeowners only)
+    // 2. Homeowners-only carrier metrics (what the comparison UI reads)
     console.log('  Updating carrier_cumulative_metrics (Homeowners only)...');
-    await client.query(`
-      INSERT INTO gold.carrier_cumulative_metrics (
-          carrier_id, company_name, as_of_date,
-          cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
-          filing_count_total, filing_count_12mo, filing_count_24mo,
-          last_filing_date, last_change_pct
+    this.db.exec(`
+      INSERT INTO carrier_cumulative_metrics (
+        carrier_id, company_name, as_of_date,
+        cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
+        filing_count_total, filing_count_12mo, filing_count_24mo,
+        last_filing_date, last_change_pct
       )
       SELECT
-          carrier_id, company_name, as_of_date,
-          cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
-          filing_count_total, filing_count_12mo, filing_count_24mo,
-          last_filing_date, last_change_pct
-      FROM gold.carrier_product_cumulative_metrics
+        carrier_id, company_name, as_of_date,
+        cumulative_since_2020_pct, cumulative_12mo_pct, cumulative_24mo_pct,
+        filing_count_total, filing_count_12mo, filing_count_24mo,
+        last_filing_date, last_change_pct
+      FROM carrier_product_cumulative_metrics
       WHERE product_line = 'Homeowners'
-        AND as_of_date = CURRENT_DATE
+        AND as_of_date = date('now')
       ON CONFLICT (carrier_id, as_of_date) DO UPDATE SET
-          cumulative_since_2020_pct = EXCLUDED.cumulative_since_2020_pct,
-          cumulative_12mo_pct = EXCLUDED.cumulative_12mo_pct,
-          cumulative_24mo_pct = EXCLUDED.cumulative_24mo_pct,
-          filing_count_total = EXCLUDED.filing_count_total,
-          filing_count_12mo = EXCLUDED.filing_count_12mo,
-          filing_count_24mo = EXCLUDED.filing_count_24mo,
-          last_filing_date = EXCLUDED.last_filing_date,
-          last_change_pct = EXCLUDED.last_change_pct,
-          computed_at = NOW()
+        cumulative_since_2020_pct = excluded.cumulative_since_2020_pct,
+        cumulative_12mo_pct = excluded.cumulative_12mo_pct,
+        cumulative_24mo_pct = excluded.cumulative_24mo_pct,
+        filing_count_total = excluded.filing_count_total,
+        filing_count_12mo = excluded.filing_count_12mo,
+        filing_count_24mo = excluded.filing_count_24mo,
+        last_filing_date = excluded.last_filing_date,
+        last_change_pct = excluded.last_change_pct,
+        computed_at = ${NOW}
     `);
 
     // 3. Statewide summary (Homeowners only)
     console.log('  Computing statewide summary...');
-    await client.query(`
-      INSERT INTO gold.statewide_summary (
-          state, as_of_date,
-          total_carriers, active_carriers_12mo,
-          total_filings, filings_12mo,
-          avg_change_12mo_pct, increases_12mo, decreases_12mo
+    this.db.exec(`
+      INSERT INTO statewide_summary (
+        state, as_of_date,
+        total_carriers, active_carriers_12mo,
+        total_filings, filings_12mo,
+        avg_change_12mo_pct, increases_12mo, decreases_12mo
       )
       SELECT
-          'LA',
-          CURRENT_DATE,
-          (SELECT COUNT(DISTINCT carrier_id) FROM silver.stg_filings
-           WHERE product_line = 'Homeowners'),
-          (SELECT COUNT(DISTINCT carrier_id) FROM silver.stg_filings
-           WHERE date_received >= NOW() - INTERVAL '12 months'
-             AND product_line = 'Homeowners'),
-          (SELECT COUNT(*) FROM silver.stg_filings
-           WHERE product_line = 'Homeowners'),
-          (SELECT COUNT(*) FROM silver.stg_filings
-           WHERE date_received >= NOW() - INTERVAL '12 months'
-             AND product_line = 'Homeowners'),
-          (SELECT ROUND(AVG(final_change_pct)::numeric, 2) FROM silver.stg_filings
-           WHERE date_received >= NOW() - INTERVAL '12 months'
-             AND final_change_pct IS NOT NULL
-             AND ${APPROVED_OR_UNSPECIFIED}
-             AND product_line = 'Homeowners'),
-          (SELECT COUNT(*) FROM silver.stg_filings
-           WHERE date_received >= NOW() - INTERVAL '12 months'
-             AND final_change_pct > 0
-             AND ${APPROVED_OR_UNSPECIFIED}
-             AND product_line = 'Homeowners'),
-          (SELECT COUNT(*) FROM silver.stg_filings
-           WHERE date_received >= NOW() - INTERVAL '12 months'
-             AND final_change_pct < 0
-             AND ${APPROVED_OR_UNSPECIFIED}
-             AND product_line = 'Homeowners')
+        'LA',
+        date('now'),
+        (SELECT COUNT(DISTINCT carrier_id) FROM filings WHERE product_line = 'Homeowners'),
+        (SELECT COUNT(DISTINCT carrier_id) FROM filings
+         WHERE date_received >= date('now', '-12 months') AND product_line = 'Homeowners'),
+        (SELECT COUNT(*) FROM filings WHERE product_line = 'Homeowners'),
+        (SELECT COUNT(*) FROM filings
+         WHERE date_received >= date('now', '-12 months') AND product_line = 'Homeowners'),
+        (SELECT ROUND(AVG(final_change_pct), 2) FROM filings
+         WHERE date_received >= date('now', '-12 months')
+           AND final_change_pct IS NOT NULL
+           AND ${APPROVED_OR_UNSPECIFIED}
+           AND product_line = 'Homeowners'),
+        (SELECT COUNT(*) FROM filings
+         WHERE date_received >= date('now', '-12 months')
+           AND final_change_pct > 0
+           AND ${APPROVED_OR_UNSPECIFIED}
+           AND product_line = 'Homeowners'),
+        (SELECT COUNT(*) FROM filings
+         WHERE date_received >= date('now', '-12 months')
+           AND final_change_pct < 0
+           AND ${APPROVED_OR_UNSPECIFIED}
+           AND product_line = 'Homeowners')
       ON CONFLICT (state, as_of_date) DO UPDATE SET
-          total_carriers = EXCLUDED.total_carriers,
-          active_carriers_12mo = EXCLUDED.active_carriers_12mo,
-          total_filings = EXCLUDED.total_filings,
-          filings_12mo = EXCLUDED.filings_12mo,
-          avg_change_12mo_pct = EXCLUDED.avg_change_12mo_pct,
-          increases_12mo = EXCLUDED.increases_12mo,
-          decreases_12mo = EXCLUDED.decreases_12mo,
-          computed_at = NOW()
+        total_carriers = excluded.total_carriers,
+        active_carriers_12mo = excluded.active_carriers_12mo,
+        total_filings = excluded.total_filings,
+        filings_12mo = excluded.filings_12mo,
+        avg_change_12mo_pct = excluded.avg_change_12mo_pct,
+        increases_12mo = excluded.increases_12mo,
+        decreases_12mo = excluded.decreases_12mo,
+        computed_at = ${NOW}
     `);
 
-    // 4. Refresh materialized views
-    console.log('  Refreshing materialized views...');
-    const views = [
-      'gold.classification_summary',
-      'gold.monthly_market_trend',
-      'gold.carrier_monthly_history',
-    ];
-    for (const view of views) {
-      try {
-        await client.query(`REFRESH MATERIALIZED VIEW ${view}`);
-        console.log(`    ✓ ${view}`);
-      } catch (err) {
-        console.log(`    ✗ ${view} (skipped: ${(err as Error).message})`);
-      }
-    }
+    // 4. Rebuild summary tables (formerly Postgres materialized views)
+    console.log('  Rebuilding summary tables...');
+    this.db.exec(`
+      DELETE FROM classification_summary;
+      INSERT INTO classification_summary
+      WITH filing_stats AS (
+        SELECT
+          fc.classification_type,
+          COUNT(*) AS filing_count,
+          COUNT(*) FILTER (WHERE f.date_received >= date('now', '-1 year')) AS filing_count_12mo,
+          AVG(fc.confidence_score) AS avg_confidence,
+          COUNT(*) FILTER (WHERE fc.manually_reviewed = 1) AS reviewed_count,
+          AVG(f.final_change_pct) FILTER (WHERE f.final_change_pct IS NOT NULL) AS avg_change_pct
+        FROM filing_classifications fc
+        JOIN filings f ON fc.filing_id = f.id
+        GROUP BY fc.classification_type
+      ), total AS (
+        SELECT COUNT(*) AS total_count FROM filing_classifications
+      )
+      SELECT
+        fs.classification_type,
+        'LA',
+        date('now'),
+        fs.filing_count,
+        fs.filing_count_12mo,
+        ROUND(fs.avg_confidence, 2),
+        fs.reviewed_count,
+        ROUND(fs.avg_change_pct, 2),
+        ROUND(100.0 * fs.filing_count / NULLIF(t.total_count, 0), 1)
+      FROM filing_stats fs
+      CROSS JOIN total t;
+
+      DELETE FROM monthly_market_trend;
+      INSERT INTO monthly_market_trend
+      SELECT
+        date(date_received, 'start of month') AS month,
+        'LA',
+        ROUND(AVG(final_change_pct), 2),
+        COUNT(*),
+        COUNT(DISTINCT company_name),
+        COUNT(*) FILTER (WHERE final_change_pct > 0),
+        COUNT(*) FILTER (WHERE final_change_pct < 0),
+        COUNT(*) FILTER (WHERE final_change_pct = 0),
+        COUNT(*) FILTER (WHERE final_change_pct IS NULL),
+        ROUND(100.0 * (COUNT(*) FILTER (WHERE final_change_pct > 0)) /
+              NULLIF(COUNT(*) FILTER (WHERE final_change_pct IS NOT NULL), 0), 1)
+      FROM filings
+      WHERE date_received IS NOT NULL
+      GROUP BY date(date_received, 'start of month');
+    `);
 
     console.log(`  Computed metrics for ${computed} carrier+product combinations`);
     return computed;
