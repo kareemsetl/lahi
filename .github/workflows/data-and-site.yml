@@ -67,8 +67,9 @@ jobs:
         continue-on-error: true
         env:
           HEADLESS: "false"
+          BROWSER_CHANNEL: chrome
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chrome
           xvfb-run --auto-servernum npm run etl
 
       - name: Keep the scrape failure screenshot

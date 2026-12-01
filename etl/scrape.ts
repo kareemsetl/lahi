@@ -19,6 +19,17 @@ const LDI_URL = 'https://pcconsumerratefilingsearch.ldi.la.gov/';
 /** HEADLESS=false runs a visible browser (under xvfb in CI); Cloudflare challenges headless more often. */
 export const HEADLESS = process.env.HEADLESS !== 'false';
 
+/** BROWSER_CHANNEL=chrome uses installed Google Chrome instead of Playwright's Chromium. */
+export const BROWSER_CHANNEL = process.env.BROWSER_CHANNEL || undefined;
+
+/**
+ * Headless Chromium advertises "HeadlessChrome" in its user agent, so it gets a
+ * desktop Chrome one. A headed browser keeps its own, which matches its platform.
+ */
+export const USER_AGENT = HEADLESS
+  ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  : undefined;
+
 export interface ScrapeResult {
   filepath: string;
   rowCount: number;
@@ -35,6 +46,7 @@ export async function scrapeLdi(outputDir: string): Promise<ScrapeResult> {
 
   const browser = await chromium.launch({
     headless: HEADLESS,
+    channel: BROWSER_CHANNEL,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
   });
 
@@ -42,8 +54,7 @@ export async function scrapeLdi(outputDir: string): Promise<ScrapeResult> {
     const context = await browser.newContext({
       acceptDownloads: true,
       viewport: { width: 1280, height: 720 },
-      userAgent:
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      userAgent: USER_AGENT,
     });
 
     const page = await context.newPage();

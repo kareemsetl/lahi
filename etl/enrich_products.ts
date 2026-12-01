@@ -13,7 +13,7 @@
  *   import { enrichNewFilings } from './enrich_products'  # Programmatic: enrich specific filing numbers
  */
 import { chromium } from 'playwright';
-import { HEADLESS } from './scrape';
+import { BROWSER_CHANNEL, HEADLESS, USER_AGENT } from './scrape';
 import type { Database } from 'better-sqlite3';
 
 const DETAIL_URL = 'https://pcconsumerratefilingsearch.ldi.la.gov/detail?agendaId=';
@@ -191,12 +191,13 @@ export async function enrichNewFilings(db: Database, filingNumbers: string[]): P
 
   const browser = await chromium.launch({
     headless: HEADLESS,
+    channel: BROWSER_CHANNEL,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
   });
 
   const context = await browser.newContext({
     viewport: { width: 1280, height: 720 },
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    userAgent: USER_AGENT,
   });
 
   const pages = await Promise.all(Array.from({ length: CONCURRENCY }, () => context.newPage()));
