@@ -13,6 +13,7 @@
  *   import { enrichNewFilings } from './enrich_products'  # Programmatic: enrich specific filing numbers
  */
 import { chromium } from 'playwright';
+import { HEADLESS } from './scrape';
 import type { Database } from 'better-sqlite3';
 
 const DETAIL_URL = 'https://pcconsumerratefilingsearch.ldi.la.gov/detail?agendaId=';
@@ -189,7 +190,7 @@ export async function enrichNewFilings(db: Database, filingNumbers: string[]): P
   console.log(`  🔄 Enriching ${toFetch.length} new filing(s) from LDI detail pages...`);
 
   const browser = await chromium.launch({
-    headless: true,
+    headless: HEADLESS,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
   });
 

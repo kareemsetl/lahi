@@ -65,9 +65,19 @@ jobs:
         id: etl
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scrape)
         continue-on-error: true
+        env:
+          HEADLESS: "false"
         run: |
           npx playwright install --with-deps chromium
-          npm run etl
+          xvfb-run --auto-servernum npm run etl
+
+      - name: Keep the scrape failure screenshot
+        if: steps.etl.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrape-failure
+          path: data/landing/scrape-failure.png
+          if-no-files-found: ignore
 
       - name: Export dataset
         run: npm run export

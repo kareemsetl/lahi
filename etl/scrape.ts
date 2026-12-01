@@ -16,6 +16,9 @@ import * as path from 'path';
 
 const LDI_URL = 'https://pcconsumerratefilingsearch.ldi.la.gov/';
 
+/** HEADLESS=false runs a visible browser (under xvfb in CI); Cloudflare challenges headless more often. */
+export const HEADLESS = process.env.HEADLESS !== 'false';
+
 export interface ScrapeResult {
   filepath: string;
   rowCount: number;
@@ -31,7 +34,7 @@ export async function scrapeLdi(outputDir: string): Promise<ScrapeResult> {
   fs.mkdirSync(outputDir, { recursive: true });
 
   const browser = await chromium.launch({
-    headless: true,
+    headless: HEADLESS,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
   });
 
@@ -51,8 +54,19 @@ export async function scrapeLdi(outputDir: string): Promise<ScrapeResult> {
       timeout: 60000,
     });
 
-    // Wait for the Line of Business dropdown (page fully loaded)
-    await page.waitForSelector('select#LineOfBusiness', { timeout: 30000 });
+    // Wait for the Line of Business dropdown (page fully loaded). If it never
+    // shows up we are usually stuck on a Cloudflare challenge; record what we got.
+    try {
+      await page.waitForSelector('select#LineOfBusiness', { timeout: 60000 });
+    } catch (err) {
+      const shot = path.join(outputDir, 'scrape-failure.png');
+      await page.screenshot({ path: shot, fullPage: true }).catch(() => undefined);
+      const body = (await page.innerText('body').catch(() => '')).replace(/\s+/g, ' ').slice(0, 500);
+      console.error(`❌ LDI form never appeared. Title: "${await page.title()}"`);
+      console.error(`   Page text: ${body}`);
+      console.error(`   Screenshot: ${shot}`);
+      throw err;
+    }
     console.log('✅ Page loaded');
 
     // Select "Homeowners" from the dropdown
