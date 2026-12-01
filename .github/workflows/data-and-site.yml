@@ -1,0 +1,113 @@
+# Scrapes the LDI portal, publishes the dataset, and deploys the static site.
+#
+# - Daily (and on manual dispatch): scrape + ETL, publish the data to the
+#   `data-latest` release, rebuild the site.
+# - On push to main: rebuild the site from the published data, no scraping.
+#
+# The SQLite database is the pipeline's state (filings, product mapping cache,
+# retry schedule). Each run restores it from the `data-latest` release and
+# uploads it back, so nothing is committed to git.
+
+name: Data and site
+
+on:
+  schedule:
+    - cron: "0 11 * * *" # 05:00/06:00 Louisiana time
+  workflow_dispatch:
+    inputs:
+      scrape:
+        description: Scrape LDI and refresh the data before deploying
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: data-and-site
+  cancel-in-progress: false
+
+env:
+  DATA_RELEASE: data-latest
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      etl: ${{ steps.etl.outcome }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: bun install --frozen-lockfile
+
+      - name: Restore database from the data release
+        run: |
+          mkdir -p data
+          gh release download "$DATA_RELEASE" --pattern lahi.db --dir data \
+            || echo "No data release yet; starting from an empty database"
+
+      - name: Scrape LDI and run ETL
+        id: etl
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scrape)
+        continue-on-error: true
+        run: |
+          npx playwright install --with-deps chromium
+          npm run etl
+
+      - name: Export dataset
+        run: npm run export
+
+      - name: Publish data release
+        if: steps.etl.outcome == 'success'
+        run: |
+          if ! gh release view "$DATA_RELEASE" >/dev/null 2>&1; then
+            gh release create "$DATA_RELEASE" --title "Latest data" --notes "Rolling release." --latest=false
+          fi
+          gh release upload "$DATA_RELEASE" public/data/* --clobber
+          gh release edit "$DATA_RELEASE" --notes "$(node -e '
+            const m = require("./public/data/meta.json");
+            console.log(`Rolling release, refreshed ${m.exportedAt} by the Data and site workflow.\n\n` +
+              `${m.counts.filings} homeowners filings from ${m.counts.carriers} carriers, as of ${m.asOfDate}.\n` +
+              `Source: ${m.source} (${m.sourceUrl}).`);
+          ')"
+
+      - name: Build site
+        env:
+          BASE_PATH: /${{ github.event.repository.name }}/
+        run: |
+          npm run build
+          # GitHub Pages has no SPA rewrites; serve the app for unknown paths.
+          cp dist/index.html dist/404.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Fail the run if the scrape failed
+        if: needs.build.outputs.etl == 'failure'
+        run: |
+          echo "::error::Scrape/ETL failed; the site was redeployed with the previous data."
+          exit 1

@@ -1,13 +1,33 @@
 /**
- * API Client for LAHI Backend
+ * Data client for LAHI
+ *
+ * The site is static: `npm run export` writes the dataset as JSON into
+ * public/data, and these functions answer the same questions the old API did
+ * by filtering that JSON in the browser. The whole dataset is well under 1 MB.
  */
 
 import type { FilingTaxonomyType, ImpactBadge } from "../lib/filingTaxonomy";
 
-const configuredApiBase = import.meta.env.VITE_API_BASE_URL?.trim();
-const API_BASE = configuredApiBase
-  ? configuredApiBase.replace(/\/$/, "")
-  : "/api";
+const DATA_BASE = `${import.meta.env.BASE_URL}data`;
+
+const cache = new Map<string, Promise<unknown>>();
+
+function loadData<T>(name: string): Promise<T> {
+  let pending = cache.get(name);
+  if (!pending) {
+    pending = fetch(`${DATA_BASE}/${name}.json`).then((res) => {
+      if (!res.ok) throw new Error(`Failed to load ${name} data`);
+      return res.json();
+    });
+    pending.catch(() => cache.delete(name));
+    cache.set(name, pending);
+  }
+  return pending as Promise<T>;
+}
+
+function matches(value: string | null | undefined, needle: string): boolean {
+  return !!value?.toLowerCase().includes(needle.toLowerCase());
+}
 
 export type CarrierId = string;
 
@@ -69,57 +89,82 @@ export async function getHealthStatus(): Promise<{
   status: string;
   database: string;
 }> {
-  const res = await fetch(`${API_BASE}/health`);
-  return res.json();
+  await loadData("meta");
+  return { status: "healthy", database: "static" };
+}
+
+export interface DatasetMeta {
+  exportedAt: string;
+  asOfDate: string | null;
+  lastIngestedAt: string | null;
+  sourceFile: string | null;
+  latestFilingReceived: string | null;
+  counts: { carriers: number; filings: number; products: number };
+  source: string;
+  sourceUrl: string;
+}
+
+export function getDatasetMeta(): Promise<DatasetMeta> {
+  return loadData<DatasetMeta>("meta");
+}
+
+/** Public URL of a downloadable file in the dataset, e.g. "filings.csv". */
+export function dataFileUrl(file: string): string {
+  return `${DATA_BASE}/${file}`;
 }
 
 export async function getMarketSummary(): Promise<MarketSummary | null> {
-  const res = await fetch(`${API_BASE}/market/summary`);
-  return res.json();
+  return loadData<MarketSummary | null>("summary");
 }
 
 export async function getCarriers(options?: {
   search?: string;
   limit?: number;
 }): Promise<CarrierMetrics[]> {
-  const params = new URLSearchParams();
-  if (options?.search) params.set("search", options.search);
-  if (options?.limit) params.set("limit", options.limit.toString());
-
-  const res = await fetch(`${API_BASE}/carriers?${params}`);
-  return res.json();
+  const carriers = await loadData<CarrierWithProducts[]>("carriers");
+  const search = options?.search;
+  const filtered = search
+    ? carriers.filter((c) => matches(c.companyName, search))
+    : carriers;
+  return filtered.slice(0, options?.limit ?? 50);
 }
 
 export async function getTopCarriers(limit = 10): Promise<CarrierMetrics[]> {
-  const res = await fetch(`${API_BASE}/carriers/top?limit=${limit}`);
-  return res.json();
+  const carriers = await loadData<CarrierWithProducts[]>("carriers");
+  return carriers.slice(0, limit);
 }
 
 export async function compareCarriers(
   carrierIds: CarrierId[],
 ): Promise<ComparisonResult> {
-  const res = await fetch(
-    `${API_BASE}/carriers/compare?ids=${carrierIds.join(",")}`,
-  );
-  if (!res.ok) {
+  const ids = new Set(carrierIds.map((id) => id.trim()).filter(Boolean));
+  if (ids.size === 0 || ids.size > 5) {
     throw new Error("Failed to compare carriers");
   }
-  return res.json();
+  const [carriers, marketContext] = await Promise.all([
+    loadData<CarrierWithProducts[]>("carriers"),
+    loadData<MarketSummary | null>("summary"),
+  ]);
+  return {
+    carriers: carriers.filter((c) => ids.has(c.carrierId)),
+    marketContext,
+    comparedAt: new Date().toISOString(),
+  };
 }
 
 export async function getCarrierDetail(
   carrierId: CarrierId,
 ): Promise<CarrierWithProducts> {
-  const res = await fetch(`${API_BASE}/carriers/${carrierId}`);
-  if (!res.ok) {
+  const carriers = await loadData<CarrierWithProducts[]>("carriers");
+  const carrier = carriers.find((c) => c.carrierId === carrierId.trim());
+  if (!carrier) {
     throw new Error("Carrier not found");
   }
-  return res.json();
+  return carrier;
 }
 
 export async function getProductLines(): Promise<string[]> {
-  const res = await fetch(`${API_BASE}/products`);
-  return res.json();
+  return loadData<string[]>("products");
 }
 
 // Helper to parse numeric strings
@@ -190,31 +235,25 @@ export interface CarrierHistoryResponse {
 
 // Get classifications
 export async function getClassifications(): Promise<ClassificationSummary[]> {
-  const res = await fetch(`${API_BASE}/classifications`);
-  if (!res.ok) {
-    throw new Error("Failed to fetch classifications");
-  }
-  return res.json();
+  return loadData<ClassificationSummary[]>("classifications");
 }
 
 // Get monthly trends
 export async function getMonthlyTrends(): Promise<MonthlyTrend[]> {
-  const res = await fetch(`${API_BASE}/trends/monthly`);
-  if (!res.ok) {
-    throw new Error("Failed to fetch monthly trends");
-  }
-  return res.json();
+  return loadData<MonthlyTrend[]>("trends");
 }
 
 // Get carrier history
 export async function getCarrierHistory(
   carrierId: CarrierId,
 ): Promise<CarrierHistoryResponse> {
-  const res = await fetch(`${API_BASE}/carriers/${carrierId}/history`);
-  if (!res.ok) {
+  const history =
+    await loadData<Partial<Record<string, CarrierHistoryResponse>>>("history");
+  const entry = history[carrierId.trim()];
+  if (!entry) {
     throw new Error("Failed to fetch carrier history");
   }
-  return res.json();
+  return entry;
 }
 
 // Filing type
@@ -272,21 +311,43 @@ export async function getFilings(options?: {
   limit?: number;
   offset?: number;
 }): Promise<FilingsResponse> {
-  const params = new URLSearchParams();
-  if (options?.search) params.set("search", options.search);
-  if (options?.status) params.set("status", options.status);
-  if (options?.type) params.set("type", options.type);
-  if (options?.excludeStatuses?.length)
-    params.set("excludeStatus", options.excludeStatuses.join(","));
-  if (options?.excludeTypes?.length)
-    params.set("excludeType", options.excludeTypes.join(","));
-  if (options?.carrierId) params.set("carrierId", options.carrierId.toString());
-  if (options?.limit) params.set("limit", options.limit.toString());
-  if (options?.offset) params.set("offset", options.offset.toString());
+  const all = await loadData<Filing[]>("filings");
+  const search = options?.search;
+  const status = options?.status;
+  const excludedStatuses = options?.excludeStatuses ?? [];
+  const excludedTypes = options?.excludeTypes ?? [];
 
-  const res = await fetch(`${API_BASE}/filings?${params}`);
-  if (!res.ok) {
-    throw new Error("Failed to fetch filings");
-  }
-  return res.json();
+  // Mirrors the old SQL: LIKE matching, and a NULL status never passes a
+  // status filter or an exclusion.
+  const filtered = all.filter((f) => {
+    if (options?.carrierId && f.carrierId !== options.carrierId) return false;
+    if (
+      search &&
+      !matches(f.companyName, search) &&
+      !matches(f.description, search) &&
+      !matches(f.serffTrackingNumber, search) &&
+      !matches(f.filingNumber, search) &&
+      !matches(f.productLine, search)
+    )
+      return false;
+    if (status && status !== "all" && !matches(f.filingStatus, status))
+      return false;
+    if (
+      excludedStatuses.length > 0 &&
+      (f.filingStatus == null ||
+        excludedStatuses.some((s) => matches(f.filingStatus, s)))
+    )
+      return false;
+    if (options?.type && f.primaryImpactType !== options.type) return false;
+    if (excludedTypes.includes(f.primaryImpactType)) return false;
+    return true;
+  });
+
+  const limit = options?.limit ?? 50;
+  const offset = options?.offset ?? 0;
+  return {
+    filings: filtered.slice(offset, offset + limit),
+    total: filtered.length,
+    hasMore: offset + limit < filtered.length,
+  };
 }
