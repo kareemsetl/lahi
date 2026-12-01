@@ -24,7 +24,7 @@ import { scrapeLdi } from './scrape';
 import { parseLdiXlsx } from './parse';
 import type { FilingRow } from './parse';
 import { EtlLoader } from './load';
-import { enrichNewFilings, saveMappings } from './enrich_products';
+import { enrichNewFilings, isHomeownersProduct, saveMappings } from './enrich_products';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -70,11 +70,13 @@ async function enrichIfNeeded(db: Database, filings: FilingRow[]): Promise<void>
  * detail pages) says which is which.
  */
 function filterHomeowners(db: Database, filings: FilingRow[]): FilingRow[] {
-  const rows = db.prepare('SELECT filing_number, is_homeowners FROM product_mapping').all() as {
+  const rows = db.prepare('SELECT filing_number, brief_description FROM product_mapping').all() as {
     filing_number: string;
-    is_homeowners: number;
+    brief_description: string | null;
   }[];
-  const mapping = new Map(rows.map((r) => [r.filing_number, r.is_homeowners === 1]));
+  // Apply the current rule to cached descriptions, so a rule change takes effect
+  // without re-fetching every detail page.
+  const mapping = new Map(rows.map((r) => [r.filing_number, isHomeownersProduct(r.brief_description)]));
 
   const filtered = filings.filter((f) => mapping.get(f.filing_number) === true);
   console.log(`  🏠 Homeowners filter: ${filtered.length} kept, ${filings.length - filtered.length} excluded (non-homeowners or unknown)`);

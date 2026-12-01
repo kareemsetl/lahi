@@ -213,7 +213,8 @@ function getHeaderRowIndex(format: ExportFormat): number {
  * Columns: Company Name | Overall % Impact | Policyholders Affected | Effective Dates | Filing Number
  *
  * Key differences from old format:
- * - No Date Received column → use "New Business" effective date as proxy
+ * - No Date Received column → left null; load.ts dates the filing from the
+ *   detail page's status date instead (see filingDate there)
  * - No Description → product_line is always "Homeowners" (we selected it)
  * - No $ Impact, No Filing Status → set to null
  * - Has real numeric Filing Number → use directly instead of MD5 hash
@@ -243,20 +244,14 @@ function parseNewFormat(rows: unknown[][], headerIdx: number): FilingRow[] {
     // Use the numeric Filing Number directly (it's a real LDI ID now)
     const filingNumber = filingNumberRaw ? String(filingNumberRaw).trim() : '';
 
-    // No Date Received column — use "New Business" effective date as a proxy.
-    // This isn't perfect (effective ≠ received) but it's the best available date
-    // and the gold metrics need *some* date for 12mo/24mo/since-2020 calcs.
+    // No Date Received column. Using the effective date here put filings months
+    // in the future; load.ts derives a filing date from the detail page instead.
     const effDateNewStr = parseDateMMDDYY(effDateNewRaw);
-    let dateReceived: Date | null = null;
-    if (effDateNewStr) {
-      const parsed = new Date(effDateNewStr + 'T00:00:00Z');
-      if (!isNaN(parsed.getTime())) dateReceived = parsed;
-    }
 
     filings.push({
       filing_number: filingNumber,
       company_name: companyName,
-      date_received: dateReceived,
+      date_received: null, // Not available in new format
       description: null, // Not available in new format
       requested_change_pct: requestedPct,
       final_change_pct: finalPct,

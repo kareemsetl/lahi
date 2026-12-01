@@ -12,10 +12,14 @@ import type { Database } from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import { analyzeFilingImpact } from '../server/filingImpact';
 import type { FilingRow } from './parse';
+import { isHomeownersProduct, unescapeHtml } from './enrich_products';
 
+// "Meets Requirements" is LDI's final action for File and Use filings that
+// passed review; like "Approved" it means the rate is in force.
 const APPROVED_OR_UNSPECIFIED = `
 (
     filing_status LIKE 'Approved%'
+    OR filing_status LIKE 'Meets Requirements%'
     OR filing_status IS NULL
     OR filing_status = ''
     OR filing_status = 'NaN'
@@ -24,8 +28,43 @@ const APPROVED_OR_UNSPECIFIED = `
 
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
 
+const DETAIL_URL = 'https://pcconsumerratefilingsearch.ldi.la.gov/detail?agendaId=';
+
 function toIsoDate(d: Date | null): string | null {
   return d ? d.toISOString().slice(0, 10) : null;
+}
+
+/** Per-filing details captured from LDI detail pages (see enrich_products.ts). */
+interface FilingDetail {
+  brief_description: string | null;
+  detailed_description: string | null;
+  line_of_business: string | null;
+  item_type: string | null;
+  final_action: string | null;
+  serff_tracking_number: string | null;
+  company_reference: string | null;
+  filing_provision: string | null;
+  requested_impact_dollars: number | null;
+  final_impact_dollars: number | null;
+  date_status: string | null;
+}
+
+function blankToNull(value: string | null | undefined): string | null {
+  return value?.trim() ? unescapeHtml(value.trim()) : null;
+}
+
+/**
+ * The date a filing is placed on timelines and in 12/24-month windows. LDI's
+ * current export has no received date, so this falls back to the date LDI
+ * recorded the filing's status, then to the new-business effective date as long
+ * as it is not in the future (an effective date months ahead says nothing about
+ * when the filing happened).
+ */
+function filingDate(received: string | null, actionDate: string | null, effectiveNew: string | null): string | null {
+  if (received) return received;
+  if (actionDate) return actionDate;
+  const today = new Date().toISOString().slice(0, 10);
+  return effectiveNew && effectiveNew <= today ? effectiveNew : null;
 }
 
 function round3(n: number): number {
@@ -72,23 +111,45 @@ export class EtlLoader {
       // 2. Upsert filings + classifications
       const upsertFiling = this.db.prepare(`
         INSERT INTO filings (
-          filing_number, carrier_id, company_name, date_received, description,
-          requested_change_pct, final_change_pct,
+          filing_number, carrier_id, company_name, date_received, action_date, filing_date,
+          description, requested_change_pct, final_change_pct,
           requested_impact_dollars, final_impact_dollars,
           policyholders_affected, effective_date_new, effective_date_renewal,
-          filing_status, product_line, source_file
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          filing_status, product_line, source_file,
+          serff_tracking_number, company_reference, filing_provision,
+          filing_type, line_of_business, state, source_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'LA', ?)
         ON CONFLICT (filing_number, company_name) DO UPDATE SET
+          date_received = excluded.date_received,
+          action_date = excluded.action_date,
+          filing_date = excluded.filing_date,
+          description = excluded.description,
           requested_change_pct = excluded.requested_change_pct,
           final_change_pct = excluded.final_change_pct,
           requested_impact_dollars = excluded.requested_impact_dollars,
           final_impact_dollars = excluded.final_impact_dollars,
           policyholders_affected = excluded.policyholders_affected,
+          effective_date_new = excluded.effective_date_new,
+          effective_date_renewal = excluded.effective_date_renewal,
           filing_status = excluded.filing_status,
           product_line = excluded.product_line,
           source_file = excluded.source_file,
+          serff_tracking_number = excluded.serff_tracking_number,
+          company_reference = excluded.company_reference,
+          filing_provision = excluded.filing_provision,
+          filing_type = excluded.filing_type,
+          line_of_business = excluded.line_of_business,
+          state = excluded.state,
+          source_url = excluded.source_url,
           updated_at = ${NOW}
         RETURNING id
+      `);
+
+      const getDetail = this.db.prepare(`
+        SELECT brief_description, detailed_description, line_of_business, item_type, final_action,
+               serff_tracking_number, company_reference, filing_provision,
+               requested_impact_dollars, final_impact_dollars, date_status
+        FROM product_mapping WHERE filing_number = ?
       `);
 
       const upsertClassification = this.db.prepare(`
@@ -109,22 +170,40 @@ export class EtlLoader {
         const carrierId = carrierMap.get(row.company_name);
         if (!carrierId) continue;
 
+        // The xlsx row wins where it has a value; the detail page fills the rest.
+        const detail = getDetail.get(row.filing_number) as FilingDetail | undefined;
+        const dateReceived = toIsoDate(row.date_received);
+        const actionDate = detail?.date_status ?? null;
+        const description =
+          row.description ?? blankToNull(detail?.detailed_description) ?? blankToNull(detail?.brief_description);
+        const filingStatus = row.filing_status ?? blankToNull(detail?.final_action);
+        const filingProvision = blankToNull(detail?.filing_provision);
+        const filingType = blankToNull(detail?.item_type);
+
         const result = upsertFiling.get(
           row.filing_number,
           carrierId,
           row.company_name,
-          toIsoDate(row.date_received),
-          row.description,
+          dateReceived,
+          actionDate,
+          filingDate(dateReceived, actionDate, row.effective_date_new),
+          description,
           row.requested_change_pct,
           row.final_change_pct,
-          row.requested_impact_dollars,
-          row.final_impact_dollars,
+          row.requested_impact_dollars ?? detail?.requested_impact_dollars ?? null,
+          row.final_impact_dollars ?? detail?.final_impact_dollars ?? null,
           row.policyholders_affected,
           row.effective_date_new,
           row.effective_date_renewal,
-          row.filing_status,
+          filingStatus,
           row.product_line,
           sourceFile,
+          blankToNull(detail?.serff_tracking_number),
+          blankToNull(detail?.company_reference),
+          filingProvision,
+          filingType,
+          blankToNull(detail?.line_of_business),
+          /^\d+$/.test(row.filing_number) ? `${DETAIL_URL}${row.filing_number}` : null,
         ) as { id: number } | undefined;
 
         const filingId = result?.id;
@@ -132,19 +211,39 @@ export class EtlLoader {
         filingsInserted++;
 
         const classification = analyzeFilingImpact({
-          filingType: null,
-          filingProvision: null,
-          description: row.description,
+          filingType,
+          filingProvision,
+          description,
           requestedChangePct: row.requested_change_pct?.toString() ?? null,
           finalChangePct: row.final_change_pct?.toString() ?? null,
           effectiveDateNew: row.effective_date_new,
           effectiveDateRenewal: row.effective_date_renewal,
-          filingStatus: row.filing_status,
+          filingStatus,
         });
 
         upsertClassification.run(filingId, classification.primaryImpactType, 0.95, 'rule-based-v2');
         classificationsInserted++;
       }
+
+      // Drop filings loaded by earlier runs whose product no longer passes the
+      // homeowners rule (e.g. after the rule changed). Filings that merely age out
+      // of LDI's export are kept: they are judged by their own description.
+      const stale = (
+        this.db
+          .prepare(
+            `SELECT f.id, m.brief_description FROM filings f
+             JOIN product_mapping m ON m.filing_number = f.filing_number
+             WHERE m.brief_description <> ''`,
+          )
+          .all() as { id: number; brief_description: string }[]
+      ).filter((r) => !isHomeownersProduct(r.brief_description));
+      const dropClassification = this.db.prepare('DELETE FROM filing_classifications WHERE filing_id = ?');
+      const dropFiling = this.db.prepare('DELETE FROM filings WHERE id = ?');
+      for (const r of stale) {
+        dropClassification.run(r.id);
+        dropFiling.run(r.id);
+      }
+      if (stale.length) console.log(`  Removed ${stale.length} filings that no longer pass the homeowners filter`);
 
       console.log(`  Upserted ${filingsInserted} filings`);
       console.log(`  Upserted ${classificationsInserted} classifications`);
@@ -174,6 +273,13 @@ export class EtlLoader {
    * Compute all gold layer metrics for today's as_of_date.
    */
   private computeGold(): number {
+    // Rerunning on the same day replaces that day's metrics outright, so a
+    // carrier whose filings were removed does not keep a row from the earlier run.
+    this.db.exec(`
+      DELETE FROM carrier_product_cumulative_metrics WHERE as_of_date = date('now');
+      DELETE FROM carrier_cumulative_metrics WHERE as_of_date = date('now');
+    `);
+
     console.log('  Computing carrier+product cumulative metrics...');
 
     const combinations = this.db
@@ -198,7 +304,7 @@ export class EtlLoader {
         WHERE carrier_id = ?
           AND product_line = ?
           AND final_change_pct IS NOT NULL
-          AND date_received >= ?
+          AND filing_date >= ?
           AND ${APPROVED_OR_UNSPECIFIED}
         GROUP BY final_change_pct, effective_date_new
       )
@@ -207,13 +313,13 @@ export class EtlLoader {
     const stats = this.db.prepare(`
       SELECT
         COUNT(*) AS total,
-        COUNT(*) FILTER (WHERE date_received >= date('now', '-12 months')) AS cnt_12mo,
-        COUNT(*) FILTER (WHERE date_received >= date('now', '-24 months')) AS cnt_24mo,
-        MAX(date_received) AS last_filing,
+        COUNT(*) FILTER (WHERE filing_date >= date('now', '-12 months')) AS cnt_12mo,
+        COUNT(*) FILTER (WHERE filing_date >= date('now', '-24 months')) AS cnt_24mo,
+        MAX(filing_date) AS last_filing,
         (SELECT final_change_pct FROM filings
          WHERE carrier_id = ? AND product_line = ? AND final_change_pct IS NOT NULL
            AND ${APPROVED_OR_UNSPECIFIED}
-         ORDER BY date_received DESC LIMIT 1) AS last_pct
+         ORDER BY filing_date DESC LIMIT 1) AS last_pct
       FROM filings
       WHERE carrier_id = ?
         AND product_line = ?
@@ -316,22 +422,22 @@ export class EtlLoader {
         date('now'),
         (SELECT COUNT(DISTINCT carrier_id) FROM filings WHERE product_line = 'Homeowners'),
         (SELECT COUNT(DISTINCT carrier_id) FROM filings
-         WHERE date_received >= date('now', '-12 months') AND product_line = 'Homeowners'),
+         WHERE filing_date >= date('now', '-12 months') AND product_line = 'Homeowners'),
         (SELECT COUNT(*) FROM filings WHERE product_line = 'Homeowners'),
         (SELECT COUNT(*) FROM filings
-         WHERE date_received >= date('now', '-12 months') AND product_line = 'Homeowners'),
+         WHERE filing_date >= date('now', '-12 months') AND product_line = 'Homeowners'),
         (SELECT ROUND(AVG(final_change_pct), 2) FROM filings
-         WHERE date_received >= date('now', '-12 months')
+         WHERE filing_date >= date('now', '-12 months')
            AND final_change_pct IS NOT NULL
            AND ${APPROVED_OR_UNSPECIFIED}
            AND product_line = 'Homeowners'),
         (SELECT COUNT(*) FROM filings
-         WHERE date_received >= date('now', '-12 months')
+         WHERE filing_date >= date('now', '-12 months')
            AND final_change_pct > 0
            AND ${APPROVED_OR_UNSPECIFIED}
            AND product_line = 'Homeowners'),
         (SELECT COUNT(*) FROM filings
-         WHERE date_received >= date('now', '-12 months')
+         WHERE filing_date >= date('now', '-12 months')
            AND final_change_pct < 0
            AND ${APPROVED_OR_UNSPECIFIED}
            AND product_line = 'Homeowners')
@@ -355,7 +461,7 @@ export class EtlLoader {
         SELECT
           fc.classification_type,
           COUNT(*) AS filing_count,
-          COUNT(*) FILTER (WHERE f.date_received >= date('now', '-1 year')) AS filing_count_12mo,
+          COUNT(*) FILTER (WHERE f.filing_date >= date('now', '-1 year')) AS filing_count_12mo,
           AVG(fc.confidence_score) AS avg_confidence,
           COUNT(*) FILTER (WHERE fc.manually_reviewed = 1) AS reviewed_count,
           AVG(f.final_change_pct) FILTER (WHERE f.final_change_pct IS NOT NULL) AS avg_change_pct
@@ -381,7 +487,7 @@ export class EtlLoader {
       DELETE FROM monthly_market_trend;
       INSERT INTO monthly_market_trend
       SELECT
-        date(date_received, 'start of month') AS month,
+        date(filing_date, 'start of month') AS month,
         'LA',
         ROUND(AVG(final_change_pct), 2),
         COUNT(*),
@@ -393,8 +499,8 @@ export class EtlLoader {
         ROUND(100.0 * (COUNT(*) FILTER (WHERE final_change_pct > 0)) /
               NULLIF(COUNT(*) FILTER (WHERE final_change_pct IS NOT NULL), 0), 1)
       FROM filings
-      WHERE date_received IS NOT NULL
-      GROUP BY date(date_received, 'start of month');
+      WHERE filing_date IS NOT NULL
+      GROUP BY date(filing_date, 'start of month');
     `);
 
     console.log(`  Computed metrics for ${computed} carrier+product combinations`);

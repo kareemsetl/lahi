@@ -65,7 +65,7 @@ export default function Filings() {
 
   const formatDate = (date: string | null) => {
     if (!date) return '—';
-    return new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return new Date(date).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
   };
 
   const formatNumber = (num: number | null) => {
@@ -125,6 +125,7 @@ export default function Filings() {
     if (!match) return filename;
     const [, year, month, day] = match;
     return new Date(`${year}-${month}-${day}`).toLocaleDateString('en-US', {
+      timeZone: 'UTC',
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -596,12 +597,17 @@ export default function Filings() {
                       {/* Meta Row */}
                       <div className="flex items-center gap-4 mt-4 text-sm text-[#2d2926]/50">
                         {filing.productLine && <span>{filing.productLine}</span>}
-                        {filing.dateReceived && (
+                        {filing.dateReceived ? (
                           <>
                             {filing.productLine && <span>•</span>}
                             <span>Received {formatDate(filing.dateReceived)}</span>
                           </>
-                        )}
+                        ) : filing.actionDate ? (
+                          <>
+                            {filing.productLine && <span>•</span>}
+                            <span>LDI action {formatDate(filing.actionDate)}</span>
+                          </>
+                        ) : null}
                         {filing.policyholdersAffected && (
                           <>
                             <span>•</span>

@@ -98,10 +98,13 @@ export interface DatasetMeta {
   asOfDate: string | null;
   lastIngestedAt: string | null;
   sourceFile: string | null;
-  latestFilingReceived: string | null;
+  latestFilingDate: string | null;
   counts: { carriers: number; filings: number; products: number };
   source: string;
   sourceUrl: string;
+  license: string;
+  licenseUrl: string;
+  attribution: string;
 }
 
 export function getDatasetMeta(): Promise<DatasetMeta> {
@@ -185,6 +188,7 @@ export function formatPercent(value: string | null, showSign = true): string {
 export function formatDate(dateStr: string | null): string {
   if (!dateStr) return "N/A";
   return new Date(dateStr).toLocaleDateString("en-US", {
+    timeZone: "UTC",
     month: "short",
     year: "numeric",
   });
@@ -271,6 +275,8 @@ export interface Filing {
   description: string | null;
   dateReceived: string | null;
   actionDate: string | null;
+  /** Date used on timelines: received, else LDI action date, else a past effective date. */
+  filingDate: string | null;
   effectiveDateNew: string | null;
   effectiveDateRenewal: string | null;
   requestedChangePct: string | null;

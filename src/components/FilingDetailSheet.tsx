@@ -20,6 +20,7 @@ const statusColors: Record<string, string> = {
 function formatDate(value: string | null) {
   if (!value) return "Not In Filing";
   return new Date(value).toLocaleDateString("en-US", {
+    timeZone: "UTC",
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -326,6 +327,28 @@ export function FilingDetailSheet({
                       >
                         {filing.sourceUrl}
                       </a>
+                    </div>
+                  </div>
+                )}
+                {filing.serffTrackingNumber && (
+                  <div className="grid grid-cols-[120px_1fr] gap-3 border-b border-[#dccdb9]/70 py-3 text-sm last:border-b-0">
+                    <div className="text-[#7d6852] uppercase tracking-[0.16em] text-[10px] font-semibold pt-1">
+                      Documents
+                    </div>
+                    <div className="text-[#2d2926]/70">
+                      Rate pages and the actuarial memo are on{" "}
+                      <a
+                        href="https://filingaccess.serff.com/sfa/home/LA"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[#3d6b59] underline decoration-[#3d6b59]/30 underline-offset-4"
+                      >
+                        SERFF Filing Access
+                      </a>
+                      : choose Property &amp; Casualty and search SERFF Tracking
+                      Number{" "}
+                      <span className="font-mono">{filing.serffTrackingNumber}</span>.
+                      Recent filings appear there once they close.
                     </div>
                   </div>
                 )}

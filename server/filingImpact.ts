@@ -93,6 +93,7 @@ function formatEffectiveDate(dateValue: string | Date | null) {
   if (Number.isNaN(date.getTime())) return null;
 
   return date.toLocaleDateString('en-US', {
+    timeZone: 'UTC',
     month: 'short',
     day: 'numeric',
     year: 'numeric',

@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS filings (
     filing_provision TEXT,
     description TEXT,
     date_received TEXT,
+    -- LDI's "Date Status": when the filing reached its current status (e.g. approval)
     action_date TEXT,
+    -- Date used for timelines and metrics: received if known, else action date,
+    -- else the new-business effective date when it is not in the future.
+    filing_date TEXT,
     effective_date_new TEXT,
     effective_date_renewal TEXT,
     requested_change_pct REAL,
@@ -52,6 +56,7 @@ CREATE TABLE IF NOT EXISTS filings (
 CREATE INDEX IF NOT EXISTS idx_filings_carrier ON filings(carrier_id);
 CREATE INDEX IF NOT EXISTS idx_filings_company_name ON filings(company_name);
 CREATE INDEX IF NOT EXISTS idx_filings_date_received ON filings(date_received);
+CREATE INDEX IF NOT EXISTS idx_filings_filing_date ON filings(filing_date);
 CREATE INDEX IF NOT EXISTS idx_filings_status ON filings(filing_status);
 CREATE INDEX IF NOT EXISTS idx_filings_product_line ON filings(product_line);
 
@@ -81,7 +86,8 @@ CREATE TABLE IF NOT EXISTS filing_classifications (
 CREATE INDEX IF NOT EXISTS idx_filing_classifications_type ON filing_classifications(classification_type);
 
 -- Enriched from LDI detail pages: distinguishes true Homeowners filings from
--- other residential products (Dwelling, Mobile Home, Condo, ...).
+-- other residential products (Dwelling, Mobile Home, Condo, ...), and carries the
+-- per-filing details the xlsx export leaves out.
 CREATE TABLE IF NOT EXISTS product_mapping (
     filing_number TEXT PRIMARY KEY,
     brief_description TEXT,
@@ -89,6 +95,15 @@ CREATE TABLE IF NOT EXISTS product_mapping (
     item_type TEXT,
     final_action TEXT,
     is_homeowners INTEGER DEFAULT 0,
+    detailed_description TEXT,
+    serff_tracking_number TEXT,
+    company_reference TEXT,
+    filing_provision TEXT,
+    requested_impact_dollars REAL,
+    final_impact_dollars REAL,
+    date_status TEXT,
+    -- Bumped when the detail scraper captures new fields, so older rows are re-fetched
+    detail_version INTEGER DEFAULT 0,
     enriched_at TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 

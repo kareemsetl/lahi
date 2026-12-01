@@ -37,6 +37,7 @@ export const filings = sqliteTable('filings', {
   description: text('description'),
   dateReceived: text('date_received'),
   actionDate: text('action_date'),
+  filingDate: text('filing_date'),
   effectiveDateNew: text('effective_date_new'),
   effectiveDateRenewal: text('effective_date_renewal'),
   requestedChangePct: numeric('requested_change_pct'),
@@ -73,6 +74,14 @@ export const productMapping = sqliteTable('product_mapping', {
   itemType: text('item_type'),
   finalAction: text('final_action'),
   isHomeowners: integer('is_homeowners', { mode: 'boolean' }).default(false),
+  detailedDescription: text('detailed_description'),
+  serffTrackingNumber: text('serff_tracking_number'),
+  companyReference: text('company_reference'),
+  filingProvision: text('filing_provision'),
+  requestedImpactDollars: real('requested_impact_dollars'),
+  finalImpactDollars: real('final_impact_dollars'),
+  dateStatus: text('date_status'),
+  detailVersion: integer('detail_version').default(0),
   enrichedAt: text('enriched_at'),
 });
 

@@ -71,17 +71,17 @@ function carrierHistory(companyName: string) {
     WITH filings_with_cumulative AS (
       SELECT
         company_name,
-        date(date_received, 'start of month') AS month,
+        date(filing_date, 'start of month') AS month,
         final_change_pct,
-        date_received,
+        filing_date,
         filing_number,
         (EXP(SUM(LN(1 + COALESCE(final_change_pct, 0) / 100.0))
-          OVER (ORDER BY date_received, filing_number)) - 1) * 100 AS running_cumulative
+          OVER (ORDER BY filing_date, filing_number)) - 1) * 100 AS running_cumulative
       FROM filings
       WHERE company_name = ${companyName}
         AND product_line = 'Homeowners'
-        AND date_received >= '2020-01-01'
-        AND date_received IS NOT NULL
+        AND filing_date >= '2020-01-01'
+        AND filing_date IS NOT NULL
     )
     SELECT
       company_name AS "companyName",
@@ -99,13 +99,13 @@ function carrierHistory(companyName: string) {
 function latestChange(carrierId: string) {
   return sqlite
     .prepare(
-      `SELECT date_received AS lastChangedDate,
+      `SELECT filing_date AS lastChangedDate,
               COALESCE(final_change_pct, requested_change_pct) AS lastChangedPct
          FROM filings
         WHERE carrier_id = ?
           AND ((final_change_pct IS NOT NULL AND final_change_pct <> 0)
             OR (requested_change_pct IS NOT NULL AND requested_change_pct <> 0))
-        ORDER BY date_received DESC
+        ORDER BY filing_date DESC
         LIMIT 1`,
     )
     .get(carrierId) as { lastChangedDate: string | null; lastChangedPct: number | null } | undefined;
@@ -177,7 +177,7 @@ async function main() {
   const classifications = await db.select().from(classificationSummary).orderBy(desc(classificationSummary.filingCount));
   const trends = await db.select().from(monthlyMarketTrend).orderBy(asc(monthlyMarketTrend.month));
 
-  const filingRows = await db.select().from(stgFilings).orderBy(desc(stgFilings.dateReceived));
+  const filingRows = await db.select().from(stgFilings).orderBy(sql`${stgFilings.filingDate} IS NOT NULL`, desc(stgFilings.filingDate));
   const filings = filingRows.map((f) => ({ ...f, ...analyzeFilingImpact(f) }));
 
   writeJson('summary', summary);
@@ -201,7 +201,7 @@ async function main() {
   const xlsx = latestXlsx();
   if (xlsx) fs.copyFileSync(xlsx, path.join(OUT_DIR, 'ldi_homeowners_latest.xlsx'));
 
-  const lastFiling = filings.find((f) => f.dateReceived)?.dateReceived ?? null;
+  const lastFiling = filings.find((f) => f.filingDate)?.filingDate ?? null;
   const lastIngest = sqlite
     .prepare('SELECT MAX(completed_at) AS at, source_file AS file FROM ingestion_log')
     .get() as { at: string | null; file: string | null } | undefined;
@@ -211,10 +211,13 @@ async function main() {
     asOfDate,
     lastIngestedAt: lastIngest?.at ?? null,
     sourceFile: lastIngest?.file ?? null,
-    latestFilingReceived: lastFiling,
+    latestFilingDate: lastFiling,
     counts: { carriers: carriers.length, filings: filings.length, products: products.length },
     source: 'Louisiana Department of Insurance, P&C consumer rate filing search',
     sourceUrl: 'https://pcconsumerratefilingsearch.ldi.la.gov/',
+    license: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    attribution: 'LAHI (github.com/kareemsetl/lahi), from Louisiana Department of Insurance rate filings',
   });
 
   console.log(`📦 Exported ${String(filings.length)} filings and ${String(carriers.length)} carriers to ${OUT_DIR}`);

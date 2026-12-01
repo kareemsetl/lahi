@@ -29,10 +29,37 @@ sqlite.pragma('foreign_keys = ON');
 
 export const db = drizzle(sqlite, { schema });
 
-/** Apply etl/schema.sql. Idempotent: every statement is CREATE ... IF NOT EXISTS. */
+/** Columns added after the first release; CREATE TABLE IF NOT EXISTS won't add them to an existing file. */
+const ADDED_COLUMNS: [table: string, column: string, type: string][] = [
+  ['filings', 'filing_date', 'TEXT'],
+  ['product_mapping', 'detailed_description', 'TEXT'],
+  ['product_mapping', 'serff_tracking_number', 'TEXT'],
+  ['product_mapping', 'company_reference', 'TEXT'],
+  ['product_mapping', 'filing_provision', 'TEXT'],
+  ['product_mapping', 'requested_impact_dollars', 'REAL'],
+  ['product_mapping', 'final_impact_dollars', 'REAL'],
+  ['product_mapping', 'date_status', 'TEXT'],
+  ['product_mapping', 'detail_version', 'INTEGER DEFAULT 0'],
+];
+
+function addMissingColumns(): void {
+  for (const [table, column, type] of ADDED_COLUMNS) {
+    const columns = sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!columns.some((c) => c.name === column)) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
+  }
+}
+
+/** Apply etl/schema.sql, then add any columns an older database is missing. Idempotent. */
 export function initSchema(): void {
   const sqlPath = path.join(__dirname, '..', '..', 'etl', 'schema.sql');
-  sqlite.exec(fs.readFileSync(sqlPath, 'utf-8'));
+  const statements = fs.readFileSync(sqlPath, 'utf-8');
+  // Indexes on added columns would fail before the column exists, so run the
+  // table statements, migrate, then run the file again for the indexes.
+  sqlite.exec(statements.replace(/^CREATE INDEX .*filing_date.*$/m, ''));
+  addMissingColumns();
+  sqlite.exec(statements);
 }
 
 export function checkConnection(): boolean {

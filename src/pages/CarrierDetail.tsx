@@ -115,6 +115,7 @@ export default function CarrierDetail() {
   const cumulativeHistory = historyData?.history?.length
     ? historyData.history.map((h) => ({
         period: new Date(h.month).toLocaleDateString("en-US", {
+          timeZone: "UTC",
           year: "numeric",
           month: "short",
         }),
@@ -503,9 +504,11 @@ function CarrierFilingExplainerCard({ filing }: { filing: Filing }) {
                 filing.filingNumber ||
                 `#${filing.id}`}
             </span>
-            {filing.dateReceived && (
+            {filing.dateReceived ? (
               <span>Received {formatFilingDate(filing.dateReceived)}</span>
-            )}
+            ) : filing.actionDate ? (
+              <span>LDI action {formatFilingDate(filing.actionDate)}</span>
+            ) : null}
             {filing.effectiveDateLabel && (
               <span>{filing.effectiveDateLabel}</span>
             )}
@@ -557,6 +560,7 @@ function formatChange(value: string | null) {
 
 function formatFilingDate(date: string) {
   return new Date(date).toLocaleDateString("en-US", {
+    timeZone: "UTC",
     month: "short",
     day: "numeric",
     year: "numeric",

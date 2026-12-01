@@ -80,6 +80,7 @@ export default function RateTrendChart({
       const date = new Date(m.month);
       return {
         period: date.toLocaleDateString("en-US", {
+          timeZone: "UTC",
           year: "2-digit",
           month: "short",
         }),
