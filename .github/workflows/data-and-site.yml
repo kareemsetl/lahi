@@ -1,24 +1,24 @@
-# Scrapes the LDI portal, publishes the dataset, and deploys the static site.
+# Deploys the static site from the dataset in the `data-latest` release.
 #
-# - Daily (and on manual dispatch): scrape + ETL, publish the data to the
-#   `data-latest` release, rebuild the site.
-# - On push to main: rebuild the site from the published data, no scraping.
+# - On push to main, or when scripts/publish-data.sh triggers it: build the site
+#   from the published data and deploy it.
+# - With scrape=true: also scrape LDI and publish fresh data first. Cloudflare
+#   currently blocks LDI from GitHub's runners, so this fails until the scrape
+#   goes through a proxy; refresh the data from a home connection with
+#   scripts/publish-data.sh instead.
 #
-# The SQLite database is the pipeline's state (filings, product mapping cache,
-# retry schedule). Each run restores it from the `data-latest` release and
-# uploads it back, so nothing is committed to git.
+# The SQLite database is the pipeline's state (filings, detail cache, retry
+# schedule). It lives in the `data-latest` release, so nothing is committed to git.
 
 name: Data and site
 
 on:
-  schedule:
-    - cron: "0 11 * * *" # 05:00/06:00 Louisiana time
   workflow_dispatch:
     inputs:
       scrape:
-        description: Scrape LDI and refresh the data before deploying
+        description: Scrape LDI and refresh the data before deploying (blocked from GitHub today)
         type: boolean
-        default: true
+        default: false
   push:
     branches: [main]
 
@@ -63,7 +63,7 @@ jobs:
 
       - name: Scrape LDI and run ETL
         id: etl
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.scrape)
+        if: github.event_name == 'workflow_dispatch' && inputs.scrape
         continue-on-error: true
         env:
           HEADLESS: "false"

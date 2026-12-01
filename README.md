@@ -12,7 +12,7 @@ Louisiana homeowners face some of the highest insurance rates in the nation. Mos
 
 ## Get the data
 
-Everything the site shows is published as files, refreshed daily from the
+Everything the site shows is published as files, refreshed regularly from the
 [LDI rate filing search](https://pcconsumerratefilingsearch.ldi.la.gov/).
 Download them from the [`data-latest` release](https://github.com/kareemsetl/lahi/releases/tag/data-latest)
 or straight from the site:
@@ -30,20 +30,49 @@ or straight from the site:
 
 ## How it runs
 
-Nothing runs on a server. One GitHub Actions workflow
-([`data-and-site.yml`](.github/workflows/data-and-site.yml)) does everything:
+There's no server: the data lives in the `data-latest` release and the site is
+static files on GitHub Pages.
 
-1. Daily, it restores `lahi.db` from the `data-latest` release.
-2. Playwright downloads the Homeowners export from the LDI portal and visits new
-   filings' detail pages to tell true homeowners filings from dwelling, renters,
-   condo and the like (`etl/scrape.ts`, `etl/enrich_products.ts`).
-3. The ETL loads filings into SQLite and computes cumulative metrics (`etl/load.ts`).
-4. `etl/export.ts` writes the JSON, CSV and database files, which are uploaded to
+**Refreshing the data** happens on a home connection, because LDI's Cloudflare
+check blocks GitHub's servers:
+
+```bash
+npm run publish-data        # scrape LDI, run the ETL, publish the files, redeploy the site
+```
+
+That script:
+
+1. Starts from `data/lahi.db` (or downloads the published one).
+2. Uses Playwright to download the Homeowners export from the LDI portal, then
+   visits each new filing's detail page for what the export leaves out: product,
+   SERFF tracking number, company reference, filing provision, dollar impact,
+   final action and its date (`etl/scrape.ts`, `etl/enrich_products.ts`).
+3. Loads filings into SQLite and computes cumulative metrics (`etl/load.ts`).
+4. Writes the JSON, CSV and database files (`etl/export.ts`) and uploads them to
    the release.
-5. The React site is built against those files and deployed to GitHub Pages.
+5. Triggers the [`data-and-site.yml`](.github/workflows/data-and-site.yml)
+   workflow, which builds the site from the release and deploys it. Pushes to
+   `main` redeploy the same way.
 
-Pushes to `main` redeploy the site from the published data without scraping.
-To refresh by hand: Actions → Data and site → Run workflow.
+### Dates
+
+LDI's export no longer includes the date a filing was received, so:
+
+| Field | Meaning |
+|-------|---------|
+| `dateReceived` | When LDI received the filing. Empty for current data; LDI stopped publishing it. |
+| `actionDate` | LDI's "Date Status": when the filing reached its current status, e.g. approval. |
+| `filingDate` | The date used for timelines and the 12/24-month windows: `dateReceived`, else `actionDate`, else the new-business effective date if it is not in the future. Empty for pending filings. |
+| `effectiveDateNew`, `effectiveDateRenewal` | When the change takes effect for new and renewing policies. These can be months ahead. |
+
+### More detail per filing
+
+Each filing's SERFF tracking number leads to the insurer's actual submission on
+[SERFF Filing Access](https://filingaccess.serff.com/sfa/home/LA): the
+submission date, disposition, rate pages and the explanatory/actuarial memo.
+Choose Property & Casualty and search by SERFF Tracking Number. Filings appear
+there once they close. SERFF's terms prohibit automated downloading, so LAHI
+links to it rather than collecting from it.
 
 ## Tech Stack
 
@@ -76,8 +105,9 @@ npm run dev      # http://localhost:5173
 |---------|-------------|
 | `npm run etl` | Scrape LDI, enrich, load and compute metrics |
 | `npm run etl:load -- <file.xlsx>` | Load an existing LDI export |
-| `npm run etl:enrich` | Classify any filings missing a product mapping |
+| `npm run etl:enrich` | Fetch detail pages for filings that are missing them |
 | `npm run export` | Write the public dataset to `public/data/` |
+| `npm run publish-data` | Scrape, export, publish the release and redeploy the site |
 | `npm run dev` | Dev server |
 | `npm run build` | Production build (`BASE_PATH=/lahi/` for Pages) |
 | `npm run db:studio` | Browse the database in Drizzle Studio |
@@ -111,7 +141,15 @@ Department of Insurance. Check the source filing before relying on a number.
 
 ## License
 
-Not yet chosen.
+- **Code:** [MIT](LICENSE).
+- **Data** (the files in the `data-latest` release and under `/data` on the site):
+  [CC BY 4.0](LICENSE-DATA). Use it for anything, including commercially, as long
+  as you credit "LAHI (github.com/kareemsetl/lahi), from Louisiana Department of
+  Insurance rate filings".
+
+The underlying filings are public records published by the Louisiana Department
+of Insurance; the license covers LAHI's compilation, cleaning and derived
+metrics, not LDI's own records.
 
 ---
 

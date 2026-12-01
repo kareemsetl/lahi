@@ -18,6 +18,7 @@
     "etl:init": "tsx etl/cli.ts init",
     "etl:enrich": "tsx etl/cli.ts enrich",
     "export": "tsx etl/export.ts",
+    "publish-data": "scripts/publish-data.sh",
     "typecheck": "tsc -b"
   },
   "dependencies": {
