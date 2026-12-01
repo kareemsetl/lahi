@@ -55,11 +55,14 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Restore database from the data release
+      # The site serves exactly the published files, so downloads and the site
+      # always match the release.
+      - name: Download the published dataset
         run: |
-          mkdir -p data
-          gh release download "$DATA_RELEASE" --pattern lahi.db --dir data \
-            || echo "No data release yet; starting from an empty database"
+          mkdir -p public/data data
+          gh release download "$DATA_RELEASE" --dir public/data --clobber \
+            || echo "No data release yet"
+          if [ -f public/data/lahi.db ]; then cp public/data/lahi.db data/lahi.db; fi
 
       - name: Scrape LDI and run ETL
         id: etl
@@ -81,6 +84,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Export dataset
+        if: steps.etl.outcome == 'success'
         run: npm run export
 
       - name: Publish data release
@@ -94,7 +98,7 @@ jobs:
             const m = require("./public/data/meta.json");
             console.log(`Rolling release, refreshed ${m.exportedAt} by the Data and site workflow.\n\n` +
               `${m.counts.filings} homeowners filings from ${m.counts.carriers} carriers, as of ${m.asOfDate}.\n` +
-              `Source: ${m.source} (${m.sourceUrl}).`);
+              `Source: ${m.source} (${m.sourceUrl}).\nLicense: ${m.license} (${m.licenseUrl}).`);
           ')"
 
       - name: Build site
